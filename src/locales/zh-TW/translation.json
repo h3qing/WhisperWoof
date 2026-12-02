@@ -1710,7 +1710,8 @@
       },
       "errors": {
         "noModel": "未選擇 AI 模型。請在設定中進行配置。",
-        "actionFailed": "操作失敗"
+        "actionFailed": "操作失敗",
+        "localEngineMissing": "此安裝檔缺少本機 AI 引擎。請在設定中選擇雲端 AI 服務，或重新安裝最新版 WhisperWoof。"
       }
     },
     "empty": {

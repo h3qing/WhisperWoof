@@ -1667,7 +1667,8 @@
       },
       "errors": {
         "noModel": "Kein KI-Modell ausgewählt. Konfigurieren Sie eins in den Einstellungen.",
-        "actionFailed": "Aktion fehlgeschlagen"
+        "actionFailed": "Aktion fehlgeschlagen",
+        "localEngineMissing": "Die lokale KI-Engine fehlt in dieser Installation. Wähle in den Einstellungen einen Cloud-KI-Anbieter oder installiere die neueste WhisperWoof-Version neu."
       }
     },
     "empty": {

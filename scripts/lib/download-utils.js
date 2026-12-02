@@ -131,6 +131,36 @@ function formatRelease(release) {
   };
 }
 
+/**
+ * Pick the newest release that actually carries a matching asset.
+ * `releases` is a GitHub releases list (newest first, raw API shape).
+ * Needed for repos like ggml-org/llama.cpp whose per-commit builds are all
+ * flagged prerelease: /releases/latest then returns an unrelated stale
+ * release (v0.6.0, later v1.1.0) with no binaries, so downloads came back
+ * empty and shipped apps had no llama-server.
+ */
+function pickReleaseWithAsset(releases, assetPattern, { includePrerelease = true } = {}) {
+  if (!Array.isArray(releases)) return null;
+  for (const release of releases) {
+    if (release.draft) continue;
+    if (!includePrerelease && release.prerelease) continue;
+    if ((release.assets || []).some((a) => assetPattern.test(a.name))) {
+      return formatRelease(release);
+    }
+  }
+  return null;
+}
+
+async function fetchLatestReleaseWithAsset(repo, assetPattern, options = {}) {
+  try {
+    const releases = await fetchJson(`https://api.github.com/repos/${repo}/releases?per_page=30`);
+    return pickReleaseWithAsset(releases, assetPattern, options);
+  } catch (error) {
+    console.error(`  Failed to fetch releases for ${repo}: ${error.message}`);
+    return null;
+  }
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -329,6 +359,8 @@ module.exports = {
   extractArchive,
   extractZip,
   fetchLatestRelease,
+  fetchLatestReleaseWithAsset,
+  pickReleaseWithAsset,
   findBinaryInDir,
   parseArgs,
   setExecutable,

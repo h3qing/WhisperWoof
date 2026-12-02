@@ -1667,7 +1667,8 @@
       },
       "errors": {
         "noModel": "No hay modelo de IA seleccionado. Configura uno en Ajustes.",
-        "actionFailed": "La acción falló"
+        "actionFailed": "La acción falló",
+        "localEngineMissing": "Falta el motor de IA local en esta instalación. Elige un proveedor de IA en la nube en Ajustes o reinstala la versión más reciente de WhisperWoof."
       }
     },
     "empty": {

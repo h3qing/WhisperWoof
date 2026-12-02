@@ -4,6 +4,7 @@ import reasoningService from "../services/ReasoningService";
 import type { ActionItem } from "../types/electron";
 import { getEffectiveReasoningModel } from "../stores/settingsStore";
 import { generateNoteTitle } from "../utils/generateTitle";
+import { isLocalEngineMissingError } from "../utils/localEngineError";
 
 export type ActionProcessingState = "idle" | "processing" | "success";
 
@@ -106,7 +107,12 @@ export function useActionProcessing({ onSuccess, onError }: UseActionProcessingO
         processingRef.current = false;
         setState("idle");
         setActionName(null);
-        onError(err instanceof Error ? err.message : t("notes.actions.errors.actionFailed"));
+        const message = err instanceof Error ? err.message : "";
+        onError(
+          isLocalEngineMissingError(message)
+            ? t("notes.actions.errors.localEngineMissing")
+            : message || t("notes.actions.errors.actionFailed")
+        );
       }
     },
     [onSuccess, onError, t]

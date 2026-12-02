@@ -1667,7 +1667,8 @@
       },
       "errors": {
         "noModel": "Nenhum modelo de IA selecionado. Configure um nas Configurações.",
-        "actionFailed": "A ação falhou"
+        "actionFailed": "A ação falhou",
+        "localEngineMissing": "O mecanismo de IA no dispositivo está ausente desta instalação. Escolha um provedor de IA na nuvem nas Configurações ou reinstale a versão mais recente do WhisperWoof."
       }
     },
     "empty": {

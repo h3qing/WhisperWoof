@@ -85,8 +85,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Fatal on purpose: llama-server powers local note enhancement and meeting
+      # notes, and there is no runtime fallback for it. v2.8.0 and v2.8.1
+      # shipped without it because this step used to swallow the failure.
       - name: Download llama-server
-        run: npm run download:llama-server || echo "::warning::llama-server download failed — runtime fallback"
+        run: npm run download:llama-server
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -123,6 +126,14 @@ jobs:
         run: npx electron-builder --mac --arm64 --config.mac.identity=null --config.mac.notarize=false --config.publish.channel=latest-arm64 --config.extraMetadata.whisperwoofUpdateMode=manual --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      # Fail the release instead of shipping an app that cannot run local AI.
+      - name: Verify llama-server is bundled in the app
+        run: |
+          APP=$(ls -d dist/mac-arm64/*.app | head -n 1)
+          BIN="$APP/Contents/Resources/bin/llama-server-darwin-arm64"
+          test -x "$BIN" || { echo "::error::$BIN missing from the built app"; exit 1; }
+          echo "Found $BIN"
 
       - name: Extract release notes from CHANGELOG
         id: notes
