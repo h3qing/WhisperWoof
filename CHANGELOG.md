@@ -5,10 +5,12 @@ WhisperWoof is a fork of OpenWhispr — see below for inherited changes.
 
 ## [Unreleased]
 
-## [2.8.2] - 2026-11-25 - Your preferred mic, or the system default when it's unplugged
+## [2.8.3] - 2026-12-01 - Meeting notes work again, and your preferred mic falls back when unplugged
 
 ### Fixed
-- **Dictation works when your picked mic is unplugged.** The mic chosen in Settings is now your *preferred* microphone. When it's plugged in, WhisperWoof records from it (it's found by name too if macOS gives it a new id). When it isn't, WhisperWoof records from the system default instead of failing, and Mando says so once. Plug it back in and the next recording uses it again. Meeting recordings follow the same rule.
+- **Generate Notes works in a packaged install.** Releases since 2.8.0 shipped without the on-device llama-server binary, so clicking Generate Notes after a meeting showed "llama-server binary not found." The download now picks a llama.cpp build that actually has the macOS binary, the release job fails if it is missing, and the error message tells you to use a cloud provider or reinstall. (#158)
+- **Dictation works when your picked mic is unplugged.** The mic chosen in Settings is now your *preferred* microphone. When it's plugged in, WhisperWoof records from it (it's found by name too if macOS gives it a new id). When it isn't, WhisperWoof records from the system default instead of failing, and Mando says so once. Plug it back in and the next recording uses it again. Meeting recordings follow the same rule. (#155)
+- **macOS releases build on the current GitHub runner.** The release workflow used a retired macos-14 image, so a 2.8.2 release never shipped. It now uses macos-latest, the same runner as CI. (#157)
 
 ### Added
 - **Cardputer inbox, off by default.** With Settings > WhisperWoof > Cardputer recordings turned on, WhisperWoof finds the Cardputer Assistant's recordings in `~/CardputerNotes/recordings`, transcribes them on this Mac and writes the transcript next to the audio.
