@@ -1813,7 +1813,8 @@
       },
       "errors": {
         "noModel": "No AI model selected. Configure one in Settings.",
-        "actionFailed": "Action failed"
+        "actionFailed": "Action failed",
+        "localEngineMissing": "The on-device AI engine is missing from this install. Choose a cloud AI provider in Settings, or reinstall the latest WhisperWoof."
       }
     },
     "onboarding": {
