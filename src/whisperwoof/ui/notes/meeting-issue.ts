@@ -1,0 +1,58 @@
+/**
+ * Why a recording could not start, or started without one of its two sources
+ * (the mic, macOS system audio). The recording hook reports these and the
+ * control panel shows them, so a start that fails is never silent.
+ */
+
+export type MeetingIssueKind =
+  /** System audio could not start; the mic records alone. */
+  | "systemAudioFailed"
+  /** The mic could not open; system audio records alone. */
+  | "micUnavailable"
+  /** Neither source works: nothing is recording. */
+  | "noAudioSource"
+  /** The meeting could not start at all (sign-in, vault locked, model, ...). */
+  | "startFailed";
+
+export interface MeetingIssue {
+  kind: MeetingIssueKind;
+  /** The underlying message, shown last so the cause is never hidden. */
+  detail: string;
+  /** Recording is not running because of this. */
+  fatal: boolean;
+  /** The system audio helper's code, or the mic error name (NotAllowedError, ...). */
+  code?: string | null;
+}
+
+export type MeetingIssueMessageKey =
+  | "systemAudioPermission"
+  | "systemAudioFailed"
+  | "micBlocked"
+  | "micUnavailable"
+  | "noAudioSourcePermission"
+  | "noAudioSource"
+  | "startFailed";
+
+const PERMISSION_CODES = new Set(["permission_denied", "NotAllowedError", "SecurityError"]);
+const PERMISSION_TEXT = /permission|not allowed|denied|timed out starting macos audio tap/i;
+
+/** Whether a permission is the likely cause (macOS Privacy settings), by code first, then by text. */
+export function isPermissionProblem(code: string | null | undefined, detail: string): boolean {
+  if (code && PERMISSION_CODES.has(code)) return true;
+  return PERMISSION_TEXT.test(detail);
+}
+
+/** Which message to show for an issue (the text lives in the locale files). */
+export function meetingIssueMessageKey(issue: MeetingIssue): MeetingIssueMessageKey {
+  const permission = isPermissionProblem(issue.code, issue.detail);
+  switch (issue.kind) {
+    case "systemAudioFailed":
+      return permission ? "systemAudioPermission" : "systemAudioFailed";
+    case "micUnavailable":
+      return permission ? "micBlocked" : "micUnavailable";
+    case "noAudioSource":
+      return permission ? "noAudioSourcePermission" : "noAudioSource";
+    default:
+      return "startFailed";
+  }
+}

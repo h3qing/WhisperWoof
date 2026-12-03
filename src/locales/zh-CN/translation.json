@@ -1756,6 +1756,17 @@
       "message": "Pro 版可使用实时转录",
       "upgrade": "升级"
     },
+    "recordingIssues": {
+      "titleFailed": "无法开始录音",
+      "titlePartial": "录音已开始，但只有一路音频",
+      "systemAudioPermission": "没有录到其他参会者的声音：macOS 阻止了系统音频。麦克风正在录音。请打开 系统设置 > 隐私与安全性 > 屏幕与系统音频录制，打开 WhisperWoof，然后重启应用。（{{detail}}）",
+      "systemAudioFailed": "其他参会者的声音无法启动，目前只录麦克风。（{{detail}}）",
+      "micBlocked": "麦克风被阻止，目前只录系统音频。请打开 系统设置 > 隐私与安全性 > 麦克风，打开 WhisperWoof，然后重启应用。（{{detail}}）",
+      "micUnavailable": "无法打开麦克风，目前只录系统音频。（{{detail}}）",
+      "noAudioSourcePermission": "什么也没录到，因为 macOS 阻止了访问。请打开 系统设置 > 隐私与安全性，在麦克风和屏幕与系统音频录制下打开 WhisperWoof，然后重启应用。（{{detail}}）",
+      "noAudioSource": "什么也没录到：没有可用的麦克风或系统音频。（{{detail}}）",
+      "startFailed": "{{detail}}"
+    },
     "enhance": {
       "title": "增强错误"
     },

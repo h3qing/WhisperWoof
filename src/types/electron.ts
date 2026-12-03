@@ -1269,7 +1269,9 @@ declare global {
       }) => Promise<{
         success: boolean;
         error?: string;
-        systemAudioMode?: "native" | "unsupported";
+        /** "unavailable": the macOS system audio tap failed to start; the meeting records the mic only. */
+        systemAudioMode?: "native" | "unsupported" | "unavailable";
+        systemAudioError?: { message: string; code: string | null };
         /** Transcribed on this Mac: record at `sampleRate`; it saves itself to the note. */
         local?: boolean;
         sampleRate?: number;

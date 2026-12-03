@@ -1843,6 +1843,17 @@
       "message": "Real-time transcription available on Pro",
       "upgrade": "Upgrade"
     },
+    "recordingIssues": {
+      "titleFailed": "Recording could not start",
+      "titlePartial": "Recording started with one source",
+      "systemAudioPermission": "Other participants' audio is not being captured: macOS blocked system audio. Your microphone is recording. To fix it, open System Settings > Privacy & Security > Screen & System Audio Recording, turn on WhisperWoof, then restart the app. ({{detail}})",
+      "systemAudioFailed": "Other participants' audio could not start, so only your microphone is recording. ({{detail}})",
+      "micBlocked": "Your microphone is blocked, so only system audio is recording. Open System Settings > Privacy & Security > Microphone, turn on WhisperWoof, then restart the app. ({{detail}})",
+      "micUnavailable": "Your microphone could not be opened, so only system audio is recording. ({{detail}})",
+      "noAudioSourcePermission": "Nothing could be recorded because macOS is blocking access. Open System Settings > Privacy & Security, turn on WhisperWoof under Microphone and Screen & System Audio Recording, then restart the app. ({{detail}})",
+      "noAudioSource": "Nothing could be recorded: no microphone or system audio source is available. ({{detail}})",
+      "startFailed": "{{detail}}"
+    },
     "enhance": {
       "title": "Enhancement error"
     },

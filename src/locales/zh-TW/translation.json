@@ -1756,6 +1756,17 @@
       "message": "Pro 方案可使用即時轉錄",
       "upgrade": "升級"
     },
+    "recordingIssues": {
+      "titleFailed": "無法開始錄音",
+      "titlePartial": "錄音已開始，但只有一路音訊",
+      "systemAudioPermission": "沒有錄到其他與會者的聲音：macOS 阻擋了系統音訊。麥克風正在錄音。請開啟 系統設定 > 隱私權與安全性 > 螢幕與系統音訊錄製，開啟 WhisperWoof，然後重新啟動 App。（{{detail}}）",
+      "systemAudioFailed": "其他與會者的聲音無法啟動，目前只錄麥克風。（{{detail}}）",
+      "micBlocked": "麥克風被阻擋，目前只錄系統音訊。請開啟 系統設定 > 隱私權與安全性 > 麥克風，開啟 WhisperWoof，然後重新啟動 App。（{{detail}}）",
+      "micUnavailable": "無法開啟麥克風，目前只錄系統音訊。（{{detail}}）",
+      "noAudioSourcePermission": "什麼也沒錄到，因為 macOS 阻擋了存取。請開啟 系統設定 > 隱私權與安全性，在麥克風與螢幕與系統音訊錄製下開啟 WhisperWoof，然後重新啟動 App。（{{detail}}）",
+      "noAudioSource": "什麼也沒錄到：沒有可用的麥克風或系統音訊。（{{detail}}）",
+      "startFailed": "{{detail}}"
+    },
     "enhance": {
       "title": "增強錯誤"
     },

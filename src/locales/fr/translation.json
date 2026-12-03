@@ -1751,6 +1751,17 @@
       "message": "Transcription en temps réel disponible avec Pro",
       "upgrade": "Passer à Pro"
     },
+    "recordingIssues": {
+      "titleFailed": "L'enregistrement n'a pas pu démarrer",
+      "titlePartial": "L'enregistrement a démarré avec une seule source",
+      "systemAudioPermission": "Le son des autres participants n'est pas capturé : macOS a bloqué l'audio système. Votre micro enregistre. Ouvrez Réglages Système > Confidentialité et sécurité > Enregistrement de l'écran et de l'audio système, activez WhisperWoof, puis relancez l'app. ({{detail}})",
+      "systemAudioFailed": "Le son des autres participants n'a pas pu démarrer, seul votre micro enregistre. ({{detail}})",
+      "micBlocked": "Votre micro est bloqué, seul l'audio système est enregistré. Ouvrez Réglages Système > Confidentialité et sécurité > Microphone, activez WhisperWoof, puis relancez l'app. ({{detail}})",
+      "micUnavailable": "Votre micro n'a pas pu être ouvert, seul l'audio système est enregistré. ({{detail}})",
+      "noAudioSourcePermission": "Rien n'a pu être enregistré car macOS bloque l'accès. Ouvrez Réglages Système > Confidentialité et sécurité, activez WhisperWoof sous Microphone et Enregistrement de l'écran et de l'audio système, puis relancez l'app. ({{detail}})",
+      "noAudioSource": "Rien n'a pu être enregistré : aucun micro ni audio système disponible. ({{detail}})",
+      "startFailed": "{{detail}}"
+    },
     "enhance": {
       "title": "Erreur d'amélioration"
     },

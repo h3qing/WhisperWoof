@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useToast } from "../ui/Toast";
+import { meetingIssueMessageKey } from "../../whisperwoof/ui/notes/meeting-issue";
 import { useMeetingTranscription } from "../../hooks/useMeetingTranscription";
 import { MeetingRecordingPill } from "../../whisperwoof/ui/indicator/MeetingRecordingPill";
 import {
@@ -13,7 +16,10 @@ import { MeetingRecordingContext, useMeetingRecording } from "./useMeetingRecord
 
 export function MeetingTranscriptionProvider({ children }: { children: React.ReactNode }) {
   const transcription = useMeetingTranscription();
-  const { isRecording, transcript, segments, savesToNote, startTranscription } = transcription;
+  const { isRecording, transcript, segments, savesToNote, startTranscription, issue } =
+    transcription;
+  const { t } = useTranslation();
+  const { toast } = useToast();
   const [recording, setRecording] = useState<ActiveRecording | null>(null);
 
   const startRecording = useCallback(
@@ -25,6 +31,23 @@ export function MeetingTranscriptionProvider({ children }: { children: React.Rea
     },
     [isRecording, startTranscription]
   );
+
+  // A recording that can't start, or starts without the mic or without system
+  // audio, says so. Before, the button flashed "recording" and went back with
+  // no explanation.
+  useEffect(() => {
+    if (!issue) return;
+    toast({
+      title: t(
+        issue.fatal ? "notes.recordingIssues.titleFailed" : "notes.recordingIssues.titlePartial"
+      ),
+      description: t(`notes.recordingIssues.${meetingIssueMessageKey(issue)}`, {
+        detail: issue.detail,
+      }),
+      variant: issue.fatal ? "destructive" : "default",
+      duration: 12000,
+    });
+  }, [issue, toast, t]);
 
   // Save the transcript to its note as the recording stops. `recording` stays
   // set afterwards; it only counts while isRecording, and the next start replaces it.
