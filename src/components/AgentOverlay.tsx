@@ -8,6 +8,7 @@ import AudioManager from "../helpers/audioManager";
 import ReasoningService from "../services/ReasoningService";
 import { getSettings } from "../stores/settingsStore";
 import { getAgentSystemPrompt } from "../config/prompts";
+import { formatAudioManagerError } from "../whisperwoof/ui/agent/audio-manager-error";
 
 export type AgentState = "idle" | "listening" | "transcribing" | "thinking" | "streaming";
 
@@ -134,7 +135,11 @@ export default function AgentOverlay() {
         );
 
         if (conversationIdRef.current) {
-          window.electronAPI?.addAgentMessage?.(conversationIdRef.current, "assistant", fullContent);
+          window.electronAPI?.addAgentMessage?.(
+            conversationIdRef.current,
+            "assistant",
+            fullContent
+          );
         }
       }
     } catch (error) {
@@ -169,9 +174,8 @@ export default function AgentOverlay() {
         if (isRecording) setAgentState("listening");
         else if (isProcessing) setAgentState("transcribing");
       },
-      onError: (error: { message?: string }) => {
-        const msg = error?.message || (typeof error === "string" ? error : "Transcription failed");
-        addSystemMessage(`Error: ${msg}`);
+      onError: (error: { message?: string; title?: string; description?: string } | string) => {
+        addSystemMessage(`Error: ${formatAudioManagerError(error)}`);
         setAgentState("idle");
       },
       onTranscriptionComplete: (result: { text: string }) => {

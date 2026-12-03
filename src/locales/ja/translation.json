@@ -1650,7 +1650,12 @@
       "micUnavailable": "マイクを開けなかったため、システムオーディオのみ録音しています。({{detail}})",
       "noAudioSourcePermission": "macOSがアクセスをブロックしているため、何も録音できませんでした。システム設定 > プライバシーとセキュリティ で、マイクと画面とシステムオーディオの録音の両方で WhisperWoof をオンにして、アプリを再起動してください。({{detail}})",
       "noAudioSource": "何も録音できませんでした。利用できるマイクもシステムオーディオもありません。({{detail}})",
-      "startFailed": "{{detail}}"
+      "startFailed": "{{detail}}",
+      "alreadyRecording": "すでに録音中です。先に停止してから、新しい録音を開始してください。",
+      "micFallback": "優先マイクが使えなかったため、この録音はシステムのデフォルトマイクを使います。({{detail}})",
+      "connectionLost": "文字起こしの接続が切れました。音声はローカルに保存されているので復元できます。({{detail}})",
+      "streamError": "録音で問題が発生しました。({{detail}})",
+      "stopFailed": "録音を正常に終了できませんでした。({{detail}})"
     },
     "enhance": {
       "title": "強化エラー"

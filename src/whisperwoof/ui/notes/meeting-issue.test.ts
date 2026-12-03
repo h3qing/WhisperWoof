@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { isPermissionProblem, meetingIssueMessageKey, type MeetingIssue } from "./meeting-issue";
+import {
+  isPermissionProblem,
+  issueFromStreamError,
+  meetingIssueMessageKey,
+  type MeetingIssue,
+} from "./meeting-issue";
 
 const issue = (over: Partial<MeetingIssue>): MeetingIssue => ({
   kind: "startFailed",
@@ -71,5 +76,33 @@ describe("meetingIssueMessageKey", () => {
     expect(
       meetingIssueMessageKey(issue({ kind: "startFailed", detail: "Unlock WhisperWoof" }))
     ).toBe("startFailed");
+  });
+});
+
+describe("issueFromStreamError", () => {
+  it("does not toast transient reconnect status", () => {
+    expect(issueFromStreamError("Connection lost for mic — reconnecting...")).toBeNull();
+    expect(issueFromStreamError("mic reconnected")).toBeNull();
+    expect(issueFromStreamError("")).toBeNull();
+  });
+
+  it("treats a lost connection with saved audio as connectionLost", () => {
+    const issue = issueFromStreamError("mic connection lost. Audio is saved locally for recovery.");
+    expect(issue).toMatchObject({ kind: "connectionLost", fatal: false });
+  });
+
+  it("treats a system audio helper exit as a non-fatal systemAudioFailed issue", () => {
+    const issue = issueFromStreamError(
+      "macOS audio tap exited unexpectedly (code 1, signal null)."
+    );
+    expect(issue).toMatchObject({ kind: "systemAudioFailed", fatal: false });
+  });
+
+  it("keeps other mid-recording errors visible", () => {
+    expect(issueFromStreamError("socket closed")).toMatchObject({
+      kind: "streamError",
+      detail: "socket closed",
+      fatal: false,
+    });
   });
 });

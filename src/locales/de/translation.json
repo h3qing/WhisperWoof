@@ -1722,7 +1722,12 @@
       "micUnavailable": "Dein Mikrofon konnte nicht geöffnet werden, es wird nur Systemaudio aufgenommen. ({{detail}})",
       "noAudioSourcePermission": "Es konnte nichts aufgenommen werden, weil macOS den Zugriff blockiert. Öffne Systemeinstellungen > Datenschutz & Sicherheit, aktiviere WhisperWoof unter Mikrofon und Bildschirm- & Systemaudioaufnahme und starte die App neu. ({{detail}})",
       "noAudioSource": "Es konnte nichts aufgenommen werden: kein Mikrofon und keine Systemaudioquelle verfügbar. ({{detail}})",
-      "startFailed": "{{detail}}"
+      "startFailed": "{{detail}}",
+      "alreadyRecording": "Es läuft bereits eine Aufnahme. Stoppe sie zuerst, dann starte eine neue.",
+      "micFallback": "Dein bevorzugtes Mikrofon war nicht verfügbar, daher nimmt diese Aufnahme das Systemstandardmikrofon. ({{detail}})",
+      "connectionLost": "Die Transkriptionsverbindung ist abgebrochen. Audio ist lokal gespeichert und kann wiederhergestellt werden. ({{detail}})",
+      "streamError": "Bei der Aufnahme ist etwas schiefgegangen. ({{detail}})",
+      "stopFailed": "Die Aufnahme konnte nicht sauber beendet werden. ({{detail}})"
     },
     "enhance": {
       "title": "Verbesserungsfehler"

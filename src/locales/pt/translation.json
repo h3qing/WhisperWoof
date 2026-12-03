@@ -1722,7 +1722,12 @@
       "micUnavailable": "Não foi possível abrir seu microfone, então só o áudio do sistema está gravando. ({{detail}})",
       "noAudioSourcePermission": "Nada pôde ser gravado porque o macOS está bloqueando o acesso. Abra Ajustes do Sistema > Privacidade e Segurança, ative o WhisperWoof em Microfone e Gravação de Tela e Áudio do Sistema e reinicie o app. ({{detail}})",
       "noAudioSource": "Nada pôde ser gravado: nenhum microfone ou áudio do sistema disponível. ({{detail}})",
-      "startFailed": "{{detail}}"
+      "startFailed": "{{detail}}",
+      "alreadyRecording": "Já há uma gravação em andamento. Pare-a primeiro e depois inicie outra.",
+      "micFallback": "Seu microfone preferido não estava disponível, então esta gravação usa o padrão do sistema. ({{detail}})",
+      "connectionLost": "A conexão de transcrição foi perdida. O áudio está salvo localmente e pode ser recuperado. ({{detail}})",
+      "streamError": "Algo deu errado com a gravação. ({{detail}})",
+      "stopFailed": "A gravação não pôde ser encerrada corretamente. ({{detail}})"
     },
     "enhance": {
       "title": "Erro de aprimoramento"

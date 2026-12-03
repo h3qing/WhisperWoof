@@ -25,11 +25,18 @@ export function MeetingTranscriptionProvider({ children }: { children: React.Rea
   const startRecording = useCallback(
     async (target: ActiveRecording) => {
       // One recording at a time; a second start must not retarget the running one.
-      if (isRecording) return;
+      if (isRecording) {
+        toast({
+          title: t("notes.recordingIssues.titleFailed"),
+          description: t("notes.recordingIssues.alreadyRecording"),
+          variant: "destructive",
+        });
+        return;
+      }
       setRecording(target);
       await startTranscription({ noteId: target.noteId });
     },
-    [isRecording, startTranscription]
+    [isRecording, startTranscription, toast, t]
   );
 
   // A recording that can't start, or starts without the mic or without system

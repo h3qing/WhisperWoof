@@ -1765,7 +1765,12 @@
       "micUnavailable": "無法開啟麥克風，目前只錄系統音訊。（{{detail}}）",
       "noAudioSourcePermission": "什麼也沒錄到，因為 macOS 阻擋了存取。請開啟 系統設定 > 隱私權與安全性，在麥克風與螢幕與系統音訊錄製下開啟 WhisperWoof，然後重新啟動 App。（{{detail}}）",
       "noAudioSource": "什麼也沒錄到：沒有可用的麥克風或系統音訊。（{{detail}}）",
-      "startFailed": "{{detail}}"
+      "startFailed": "{{detail}}",
+      "alreadyRecording": "已有錄音正在進行。請先停止，再開始新的錄音。",
+      "micFallback": "首選麥克風不可用，此次錄音改用系統預設麥克風。（{{detail}}）",
+      "connectionLost": "轉寫連線已中斷。音訊已保存在本機，可以復原。（{{detail}}）",
+      "streamError": "錄音出現問題。（{{detail}}）",
+      "stopFailed": "無法乾淨地結束錄音。（{{detail}}）"
     },
     "enhance": {
       "title": "增強錯誤"

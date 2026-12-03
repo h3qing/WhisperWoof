@@ -396,7 +396,9 @@ declare global {
       onStartDictation?: (callback: () => void) => () => void;
       onStopDictation?: (callback: () => void) => () => void;
       onDictationRoute?: (callback: (hotkeyUsed: string) => void) => () => void;
-      whisperwoofOpenVoiceNote?: (name: string | null) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofOpenVoiceNote?: (
+        name: string | null
+      ) => Promise<{ success: boolean; error?: string }>;
       onWhisperwoofNavigateVoiceNote?: (callback: (name: string | null) => void) => () => void;
 
       // STT config
@@ -804,6 +806,7 @@ declare global {
 
       // Accessibility permission events (macOS)
       onAccessibilityMissing?: (callback: () => void) => () => void;
+      onMeetingStartFailed?: (callback: (data: { detail: string }) => void) => () => void;
       checkAccessibilityTrusted?: () => Promise<boolean>;
 
       // Gemini API key management
@@ -1381,16 +1384,26 @@ declare global {
       whisperwoofGetEntries: (limit: number, offset: number) => Promise<any[]>;
       whisperwoofSearchEntries: (query: string, limit: number) => Promise<any[]>;
       whisperwoofDeleteEntry: (id: string) => Promise<void>;
-      whisperwoofToggleFavorite?: (id: string) => Promise<{ success: boolean; isFavorite: boolean }>;
+      whisperwoofToggleFavorite?: (
+        id: string
+      ) => Promise<{ success: boolean; isFavorite: boolean }>;
       whisperwoofGetFavorites?: (limit: number) => Promise<any[]>;
-      whisperwoofGetImage?: (imagePath: string) => Promise<{ success: boolean; data?: string; error?: string }>;
+      whisperwoofGetImage?: (
+        imagePath: string
+      ) => Promise<{ success: boolean; data?: string; error?: string }>;
       onWhisperwoofEntrySaved?: (
         callback: (info: { id: string; source: string; updated?: boolean }) => void
       ) => () => void;
       // WhisperWoof — Regenerate (History → Regenerate)
       whisperwoofRegenerateOptions?: (id: string) => Promise<RegenerateOptionsResult>;
-      whisperwoofRegenerateStt?: (id: string, request: RegenerateSttRequest) => Promise<RegenerateSttResult>;
-      whisperwoofUpdateEntry?: (id: string, patch: RegenerateEntryPatch) => Promise<{ success: boolean; entry?: any; error?: string }>;
+      whisperwoofRegenerateStt?: (
+        id: string,
+        request: RegenerateSttRequest
+      ) => Promise<RegenerateSttResult>;
+      whisperwoofUpdateEntry?: (
+        id: string,
+        patch: RegenerateEntryPatch
+      ) => Promise<{ success: boolean; entry?: any; error?: string }>;
 
       // WhisperWoof — Projects
       whisperwoofGetProjects: () => Promise<any[]>;
@@ -1399,20 +1412,61 @@ declare global {
       whisperwoofGetProjectEntries: (projectId: string, limit: number) => Promise<any[]>;
 
       // WhisperWoof — Voice Activity Detection
-      whisperwoofGetVadConfig: () => Promise<{ silenceThreshold: number; autoStopSilenceMs: number; minRecordingMs: number; frameSizeSamples: number; trimPaddingMs: number }>;
+      whisperwoofGetVadConfig: () => Promise<{
+        silenceThreshold: number;
+        autoStopSilenceMs: number;
+        minRecordingMs: number;
+        frameSizeSamples: number;
+        trimPaddingMs: number;
+      }>;
 
       // WhisperWoof — Settings export/import
-      whisperwoofExportSettings: (options?: { appPresetMap?: Record<string, string>; localStorageKeys?: Record<string, string> }) => Promise<{ bundle: any; stats: Record<string, number>; error?: string }>;
-      whisperwoofImportSettings: (bundle: any, options?: { merge?: boolean }) => Promise<{ success: boolean; imported: Record<string, any>; errors: string[]; appPresetMap?: Record<string, string>; preferences?: Record<string, string> }>;
-      whisperwoofSaveExportFile: (bundle: any) => Promise<{ success: boolean; canceled?: boolean; path?: string; sizeBytes?: number; error?: string }>;
-      whisperwoofLoadImportFile: () => Promise<{ success: boolean; canceled?: boolean; bundle?: any; error?: string }>;
+      whisperwoofExportSettings: (options?: {
+        appPresetMap?: Record<string, string>;
+        localStorageKeys?: Record<string, string>;
+      }) => Promise<{ bundle: any; stats: Record<string, number>; error?: string }>;
+      whisperwoofImportSettings: (
+        bundle: any,
+        options?: { merge?: boolean }
+      ) => Promise<{
+        success: boolean;
+        imported: Record<string, any>;
+        errors: string[];
+        appPresetMap?: Record<string, string>;
+        preferences?: Record<string, string>;
+      }>;
+      whisperwoofSaveExportFile: (
+        bundle: any
+      ) => Promise<{
+        success: boolean;
+        canceled?: boolean;
+        path?: string;
+        sizeBytes?: number;
+        error?: string;
+      }>;
+      whisperwoofLoadImportFile: () => Promise<{
+        success: boolean;
+        canceled?: boolean;
+        bundle?: any;
+        error?: string;
+      }>;
 
       // WhisperWoof — Usage analytics
       whisperwoofGetAnalytics: (options?: { days?: number }) => Promise<{
-        summary: { totalEntries: number; todayEntries: number; thisWeekEntries: number; thisMonthEntries: number };
+        summary: {
+          totalEntries: number;
+          todayEntries: number;
+          thisWeekEntries: number;
+          thisMonthEntries: number;
+        };
         entriesPerDay: Array<{ day: string; count: number }>;
         sourceBreakdown: Array<{ source: string; count: number }>;
-        polishStats: { totalPolished: number; totalRaw: number; avgCharsSaved: number; polishRate: number };
+        polishStats: {
+          totalPolished: number;
+          totalRaw: number;
+          avgCharsSaved: number;
+          polishRate: number;
+        };
         topCommands: Array<{ command: string; count: number }>;
         busiestHours: Array<{ hour: number; count: number }>;
         averageDuration: { avgMs: number; totalMs: number; count: number };
@@ -1420,59 +1474,132 @@ declare global {
       } | null>;
 
       // WhisperWoof — Language detection
-      whisperwoofDetectLanguage: (text: string) => Promise<{ lang: string; name: string; confidence: string }>;
+      whisperwoofDetectLanguage: (
+        text: string
+      ) => Promise<{ lang: string; name: string; confidence: string }>;
       whisperwoofGetSupportedLanguages: () => Promise<Array<{ code: string; name: string }>>;
 
       // WhisperWoof — Intent capture
 
       // WhisperWoof — Streaming transcription
       whisperwoofStreamingFormat: (text: string, maxChars?: number) => Promise<string>;
-      whisperwoofStreamingDiff: (oldText: string, newText: string) => Promise<{ unchanged: number; changed: number; added: number; newWords: string[] }>;
+      whisperwoofStreamingDiff: (
+        oldText: string,
+        newText: string
+      ) => Promise<{ unchanged: number; changed: number; added: number; newWords: string[] }>;
 
       // WhisperWoof — Focus mode
-      whisperwoofFocusStart: (options?: { durationMin?: number; goal?: string; presetId?: string }) => Promise<{ success: boolean; session?: any; error?: string }>;
-      whisperwoofFocusEnd: (summary?: string) => Promise<{ success: boolean; session?: any; error?: string }>;
-      whisperwoofFocusActive: () => Promise<{ id: string; startedAt: string; durationMin: number; goal: string | null; entryIds: string[]; wordCount: number; elapsedMin: number; remainingMin: number; isExpired: boolean } | null>;
+      whisperwoofFocusStart: (options?: {
+        durationMin?: number;
+        goal?: string;
+        presetId?: string;
+      }) => Promise<{ success: boolean; session?: any; error?: string }>;
+      whisperwoofFocusEnd: (
+        summary?: string
+      ) => Promise<{ success: boolean; session?: any; error?: string }>;
+      whisperwoofFocusActive: () => Promise<{
+        id: string;
+        startedAt: string;
+        durationMin: number;
+        goal: string | null;
+        entryIds: string[];
+        wordCount: number;
+        elapsedMin: number;
+        remainingMin: number;
+        isExpired: boolean;
+      } | null>;
       whisperwoofFocusRecordEntry: (entryId: string, wordCount: number) => Promise<boolean>;
-      whisperwoofFocusStats: () => Promise<{ totalSessions: number; totalMinutes: number; totalWords: number; totalEntries: number; avgDuration: number; completionRate: number; currentStreak: number }>;
+      whisperwoofFocusStats: () => Promise<{
+        totalSessions: number;
+        totalMinutes: number;
+        totalWords: number;
+        totalEntries: number;
+        avgDuration: number;
+        completionRate: number;
+        currentStreak: number;
+      }>;
       whisperwoofFocusHistory: (options?: { days?: number; limit?: number }) => Promise<any[]>;
-      whisperwoofFocusPresets: () => Promise<Array<{ id: string; name: string; durationMin: number; description: string }>>;
+      whisperwoofFocusPresets: () => Promise<
+        Array<{ id: string; name: string; durationMin: number; description: string }>
+      >;
 
       // WhisperWoof — App automation
-      whisperwoofDetectAutomation: (text: string) => Promise<{ id: string; label: string; appName: string | null } | null>;
-      whisperwoofExecuteAutomation: (commandId: string, appName?: string) => Promise<{ success: boolean; output?: string; error?: string }>;
+      whisperwoofDetectAutomation: (
+        text: string
+      ) => Promise<{ id: string; label: string; appName: string | null } | null>;
+      whisperwoofExecuteAutomation: (
+        commandId: string,
+        appName?: string
+      ) => Promise<{ success: boolean; output?: string; error?: string }>;
       whisperwoofGetAutomationCommands: () => Promise<Array<{ id: string; label: string }>>;
 
       // WhisperWoof — Conversation memory
 
       // WhisperWoof — Agentic actions
-      whisperwoofDetectAction: (text: string) => Promise<{ id: string; plugin: string; tool: string; label: string } | null>;
-      whisperwoofPrepareAction: (text: string, options?: Record<string, any>) => Promise<{ success: boolean; isAction: boolean; action?: any; error?: string }>;
-      whisperwoofGetAvailableActions: () => Promise<Array<{ id: string; plugin: string; label: string }>>;
+      whisperwoofDetectAction: (
+        text: string
+      ) => Promise<{ id: string; plugin: string; tool: string; label: string } | null>;
+      whisperwoofPrepareAction: (
+        text: string,
+        options?: Record<string, any>
+      ) => Promise<{ success: boolean; isAction: boolean; action?: any; error?: string }>;
+      whisperwoofGetAvailableActions: () => Promise<
+        Array<{ id: string; plugin: string; label: string }>
+      >;
 
       // WhisperWoof — Screen context
 
       // WhisperWoof — Entry chaining
-      whisperwoofLinkEntries: (childId: string, parentId: string) => Promise<{ success: boolean; error?: string }>;
-      whisperwoofUnlinkEntry: (childId: string) => Promise<{ success: boolean; removed?: boolean; error?: string }>;
-      whisperwoofGetChain: (entryId: string) => Promise<Array<{ id: string; createdAt: string; source: string; text: string }>>;
-      whisperwoofGetChainStats: () => Promise<{ totalChains: number; totalLinks: number; avgChainLength: number }>;
+      whisperwoofLinkEntries: (
+        childId: string,
+        parentId: string
+      ) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofUnlinkEntry: (
+        childId: string
+      ) => Promise<{ success: boolean; removed?: boolean; error?: string }>;
+      whisperwoofGetChain: (
+        entryId: string
+      ) => Promise<Array<{ id: string; createdAt: string; source: string; text: string }>>;
+      whisperwoofGetChainStats: () => Promise<{
+        totalChains: number;
+        totalLinks: number;
+        avgChainLength: number;
+      }>;
 
       // WhisperWoof — Recurring capture
       whisperwoofGetSchedules: () => Promise<any[]>;
-      whisperwoofAddSchedule: (config: { prompt: string; time: string; days?: number[]; templateId?: string; tagId?: string }) => Promise<{ success: boolean; schedule?: any; error?: string }>;
-      whisperwoofUpdateSchedule: (id: string, updates: Record<string, any>) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofAddSchedule: (config: {
+        prompt: string;
+        time: string;
+        days?: number[];
+        templateId?: string;
+        tagId?: string;
+      }) => Promise<{ success: boolean; schedule?: any; error?: string }>;
+      whisperwoofUpdateSchedule: (
+        id: string,
+        updates: Record<string, any>
+      ) => Promise<{ success: boolean; error?: string }>;
       whisperwoofRemoveSchedule: (id: string) => Promise<{ success: boolean; error?: string }>;
-      whisperwoofGetSchedulePresets: () => Promise<Array<{ name: string; prompt: string; time: string; days: number[] }>>;
+      whisperwoofGetSchedulePresets: () => Promise<
+        Array<{ name: string; prompt: string; time: string; days: number[] }>
+      >;
 
       // WhisperWoof — Smart reply
 
       // WhisperWoof — Entry templates
       whisperwoofGetTemplates: () => Promise<any[]>;
-      whisperwoofCreateTemplate: (config: any) => Promise<{ success: boolean; template?: any; error?: string }>;
+      whisperwoofCreateTemplate: (
+        config: any
+      ) => Promise<{ success: boolean; template?: any; error?: string }>;
       whisperwoofDeleteTemplate: (id: string) => Promise<{ success: boolean; error?: string }>;
-      whisperwoofRenderTemplate: (templateId: string, values: Record<string, string>) => Promise<{ success: boolean; output?: string; error?: string }>;
-      whisperwoofGetNextSection: (templateId: string, filledSections: Record<string, string>) => Promise<{ id: string; label: string; prompt: string; required: boolean } | null>;
+      whisperwoofRenderTemplate: (
+        templateId: string,
+        values: Record<string, string>
+      ) => Promise<{ success: boolean; output?: string; error?: string }>;
+      whisperwoofGetNextSection: (
+        templateId: string,
+        filledSections: Record<string, string>
+      ) => Promise<{ id: string; label: string; prompt: string; required: boolean } | null>;
 
       // WhisperWoof — Semantic search
 
@@ -1482,52 +1609,164 @@ declare global {
 
       // WhisperWoof — Webhooks
       whisperwoofGetWebhooks: () => Promise<any[]>;
-      whisperwoofAddWebhook: (config: { url: string; name?: string; enabled?: boolean; secret?: string; sources?: string[]; tags?: string[]; projects?: string[] }) => Promise<{ success: boolean; webhook?: any; error?: string }>;
-      whisperwoofUpdateWebhook: (id: string, updates: Record<string, any>) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofAddWebhook: (config: {
+        url: string;
+        name?: string;
+        enabled?: boolean;
+        secret?: string;
+        sources?: string[];
+        tags?: string[];
+        projects?: string[];
+      }) => Promise<{ success: boolean; webhook?: any; error?: string }>;
+      whisperwoofUpdateWebhook: (
+        id: string,
+        updates: Record<string, any>
+      ) => Promise<{ success: boolean; error?: string }>;
       whisperwoofRemoveWebhook: (id: string) => Promise<{ success: boolean; error?: string }>;
-      whisperwoofTestWebhook: (id: string) => Promise<{ success: boolean; statusCode?: number; durationMs?: number; error?: string }>;
+      whisperwoofTestWebhook: (
+        id: string
+      ) => Promise<{ success: boolean; statusCode?: number; durationMs?: number; error?: string }>;
       whisperwoofGetDeliveryLog: (limit?: number) => Promise<any[]>;
 
       // WhisperWoof — Keybinding customization
-      whisperwoofGetKeybindings: () => Promise<Array<{ actionId: string; key: string; label: string; category: string; isCustom: boolean; defaultKey: string }>>;
-      whisperwoofRebindAction: (actionId: string, newKey: string) => Promise<{ success: boolean; error?: string; conflict?: string }>;
-      whisperwoofResetKeybinding: (actionId: string) => Promise<{ success: boolean; key?: string; error?: string }>;
+      whisperwoofGetKeybindings: () => Promise<
+        Array<{
+          actionId: string;
+          key: string;
+          label: string;
+          category: string;
+          isCustom: boolean;
+          defaultKey: string;
+        }>
+      >;
+      whisperwoofRebindAction: (
+        actionId: string,
+        newKey: string
+      ) => Promise<{ success: boolean; error?: string; conflict?: string }>;
+      whisperwoofResetKeybinding: (
+        actionId: string
+      ) => Promise<{ success: boolean; key?: string; error?: string }>;
       whisperwoofResetAllKeybindings: () => Promise<{ success: boolean }>;
       whisperwoofExportKeybindings: () => Promise<any>;
-      whisperwoofImportKeybindings: (data: any) => Promise<{ success: boolean; imported?: number; errors?: string[]; error?: string }>;
-      whisperwoofGetKeybindingCategories: () => Promise<Array<{ id: string; name: string; description: string }>>;
+      whisperwoofImportKeybindings: (
+        data: any
+      ) => Promise<{ success: boolean; imported?: number; errors?: string[]; error?: string }>;
+      whisperwoofGetKeybindingCategories: () => Promise<
+        Array<{ id: string; name: string; description: string }>
+      >;
 
       // WhisperWoof — Privacy lock
-      whisperwoofPrivacyEnable: (options?: { lockedBy?: string }) => Promise<{ success: boolean; alreadyLocked?: boolean; error?: string }>;
-      whisperwoofPrivacyDisable: () => Promise<{ success: boolean; alreadyUnlocked?: boolean; durationMin?: number; error?: string }>;
-      whisperwoofPrivacyState: () => Promise<{ locked: boolean; lockedAt: string | null; lockedBy: string | null; autoLockOnBattery: boolean; autoLockOnVpn: boolean; durationMin: number }>;
+      whisperwoofPrivacyEnable: (options?: {
+        lockedBy?: string;
+      }) => Promise<{ success: boolean; alreadyLocked?: boolean; error?: string }>;
+      whisperwoofPrivacyDisable: () => Promise<{
+        success: boolean;
+        alreadyUnlocked?: boolean;
+        durationMin?: number;
+        error?: string;
+      }>;
+      whisperwoofPrivacyState: () => Promise<{
+        locked: boolean;
+        lockedAt: string | null;
+        lockedBy: string | null;
+        autoLockOnBattery: boolean;
+        autoLockOnVpn: boolean;
+        durationMin: number;
+      }>;
       whisperwoofPrivacyCheckUrl: (url: string) => Promise<boolean>;
       whisperwoofPrivacyCheckProvider: (providerId: string) => Promise<boolean>;
-      whisperwoofPrivacyOverrides: () => Promise<{ provider: string; useLocalWhisper: boolean; cloudSttDisabled: boolean; telegramSyncPaused: boolean; analyticsDisabled: boolean; pluginNetworkBlocked: boolean } | null>;
-      whisperwoofPrivacySettings: (updates: { autoLockOnBattery?: boolean; autoLockOnVpn?: boolean; networkBlockList?: string[] }) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofPrivacyOverrides: () => Promise<{
+        provider: string;
+        useLocalWhisper: boolean;
+        cloudSttDisabled: boolean;
+        telegramSyncPaused: boolean;
+        analyticsDisabled: boolean;
+        pluginNetworkBlocked: boolean;
+      } | null>;
+      whisperwoofPrivacySettings: (updates: {
+        autoLockOnBattery?: boolean;
+        autoLockOnVpn?: boolean;
+        networkBlockList?: string[];
+      }) => Promise<{ success: boolean; error?: string }>;
 
       // WhisperWoof — Entry tagging
-      whisperwoofGetTags: () => Promise<Array<{ id: string; name: string; color: string; createdAt: string; entryCount: number }>>;
-      whisperwoofCreateTag: (name: string, color?: string) => Promise<{ success: boolean; tag?: any; error?: string }>;
-      whisperwoofUpdateTag: (id: string, updates: { name?: string; color?: string }) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofGetTags: () => Promise<
+        Array<{ id: string; name: string; color: string; createdAt: string; entryCount: number }>
+      >;
+      whisperwoofCreateTag: (
+        name: string,
+        color?: string
+      ) => Promise<{ success: boolean; tag?: any; error?: string }>;
+      whisperwoofUpdateTag: (
+        id: string,
+        updates: { name?: string; color?: string }
+      ) => Promise<{ success: boolean; error?: string }>;
       whisperwoofDeleteTag: (id: string) => Promise<{ success: boolean; error?: string }>;
-      whisperwoofAddTagToEntry: (entryId: string, tagId: string) => Promise<{ success: boolean; error?: string }>;
-      whisperwoofRemoveTagFromEntry: (entryId: string, tagId: string) => Promise<{ success: boolean; error?: string }>;
-      whisperwoofGetEntryTags: (entryId: string) => Promise<Array<{ id: string; name: string; color: string }>>;
+      whisperwoofAddTagToEntry: (
+        entryId: string,
+        tagId: string
+      ) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofRemoveTagFromEntry: (
+        entryId: string,
+        tagId: string
+      ) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofGetEntryTags: (
+        entryId: string
+      ) => Promise<Array<{ id: string; name: string; color: string }>>;
       whisperwoofGetEntriesByTag: (tagId: string, limit?: number) => Promise<any[]>;
-      whisperwoofBulkTagEntries: (entryIds: string[], tagId: string) => Promise<{ success: boolean; tagged?: number; error?: string }>;
-      whisperwoofGetTagStats: () => Promise<{ totalTags: number; totalTaggings: number; taggedEntries: number; untaggedCount: number; topTags: Array<{ name: string; color: string; count: number }> }>;
+      whisperwoofBulkTagEntries: (
+        entryIds: string[],
+        tagId: string
+      ) => Promise<{ success: boolean; tagged?: number; error?: string }>;
+      whisperwoofGetTagStats: () => Promise<{
+        totalTags: number;
+        totalTaggings: number;
+        taggedEntries: number;
+        untaggedCount: number;
+        topTags: Array<{ name: string; color: string; count: number }>;
+      }>;
 
       // WhisperWoof — Vibe coding
-      whisperwoofGetCodingPrompt: (bundleId: string, spokenText: string) => Promise<{ prompt: string | null; mode: 'code' | 'shell' | 'prose' }>;
+      whisperwoofGetCodingPrompt: (
+        bundleId: string,
+        spokenText: string
+      ) => Promise<{ prompt: string | null; mode: "code" | "shell" | "prose" }>;
 
       // WhisperWoof — Custom vocabulary
-      whisperwoofGetVocabulary: (options?: { category?: string; search?: string; sortBy?: string }) => Promise<Array<{ id: string; word: string; category: string; alternatives: string[]; createdAt: string; source: string; usageCount: number }>>;
-      whisperwoofAddWord: (word: string, options?: { category?: string; alternatives?: string[]; source?: string }) => Promise<{ success: boolean; entry?: any; error?: string }>;
-      whisperwoofUpdateWord: (id: string, updates: { word?: string; category?: string; alternatives?: string[] }) => Promise<{ success: boolean; error?: string }>;
+      whisperwoofGetVocabulary: (options?: {
+        category?: string;
+        search?: string;
+        sortBy?: string;
+      }) => Promise<
+        Array<{
+          id: string;
+          word: string;
+          category: string;
+          alternatives: string[];
+          createdAt: string;
+          source: string;
+          usageCount: number;
+        }>
+      >;
+      whisperwoofAddWord: (
+        word: string,
+        options?: { category?: string; alternatives?: string[]; source?: string }
+      ) => Promise<{ success: boolean; entry?: any; error?: string }>;
+      whisperwoofUpdateWord: (
+        id: string,
+        updates: { word?: string; category?: string; alternatives?: string[] }
+      ) => Promise<{ success: boolean; error?: string }>;
       whisperwoofRemoveWord: (id: string) => Promise<{ success: boolean; error?: string }>;
-      whisperwoofImportWords: (words: Array<string | { word: string; category?: string; alternatives?: string[] }>, category?: string) => Promise<{ success: boolean; added?: number; total?: number; error?: string }>;
-      whisperwoofGetVocabularyStats: () => Promise<{ total: number; max: number; categories: Record<string, number>; topUsed: Array<{ word: string; usageCount: number }> }>;
+      whisperwoofImportWords: (
+        words: Array<string | { word: string; category?: string; alternatives?: string[] }>,
+        category?: string
+      ) => Promise<{ success: boolean; added?: number; total?: number; error?: string }>;
+      whisperwoofGetVocabularyStats: () => Promise<{
+        total: number;
+        max: number;
+        categories: Record<string, number>;
+        topUsed: Array<{ word: string; usageCount: number }>;
+      }>;
       whisperwoofGetSttHints: () => Promise<string[]>;
       whisperwoofApplyMemoryReplacements?: (
         text: string
@@ -1536,21 +1775,43 @@ declare global {
       // WhisperWoof — Backtrack correction
 
       // WhisperWoof — Telegram companion
-      whisperwoofTelegramSyncStatus: () => Promise<{ running: boolean; inboxPath: string; inboxExists: boolean; pending: number; total: number }>;
-      whisperwoofTelegramImportNow: () => Promise<{ success: boolean; imported?: number; error?: string }>;
+      whisperwoofTelegramSyncStatus: () => Promise<{
+        running: boolean;
+        inboxPath: string;
+        inboxExists: boolean;
+        pending: number;
+        total: number;
+      }>;
+      whisperwoofTelegramImportNow: () => Promise<{
+        success: boolean;
+        imported?: number;
+        error?: string;
+      }>;
 
       // WhisperWoof — Adaptive style learning
-      whisperwoofGetStyleStats: () => Promise<{ exampleCount: number; maxExamples: number; oldestExample: string | null; newestExample: string | null }>;
+      whisperwoofGetStyleStats: () => Promise<{
+        exampleCount: number;
+        maxExamples: number;
+        oldestExample: string | null;
+        newestExample: string | null;
+      }>;
       whisperwoofClearStyleExamples: () => Promise<{ success: boolean }>;
-      whisperwoofGetStyleExamples: () => Promise<Array<{ polished: string; edited: string; timestamp: string; editRatio: number }>>;
-
+      whisperwoofGetStyleExamples: () => Promise<
+        Array<{ polished: string; edited: string; timestamp: string; editRatio: number }>
+      >;
 
       // WhisperWoof — Voice editing commands
 
       // WhisperWoof — Context-aware polish
-      whisperwoofDetectContext: () => Promise<{ app: { bundleId: string; name: string } | null; preset: string | null }>;
+      whisperwoofDetectContext: () => Promise<{
+        app: { bundleId: string; name: string } | null;
+        preset: string | null;
+      }>;
       whisperwoofGetAppPresetMap: () => Promise<Record<string, string>>;
-      whisperwoofSetAppPreset: (bundleId: string, presetId: string | null) => Promise<{ success: boolean }>;
+      whisperwoofSetAppPreset: (
+        bundleId: string,
+        presetId: string | null
+      ) => Promise<{ success: boolean }>;
 
       // WhisperWoof — Plugins
       whisperwoofGetPlugins: () => Promise<any[]>;
@@ -1559,9 +1820,16 @@ declare global {
       whisperwoofRemovePlugin: (id: string) => Promise<{ success: boolean }>;
 
       // WhisperWoof — Project → MCP dispatch
-      whisperwoofUpdateProjectIntegration: (projectId: string, pluginId: string | null) => Promise<any>;
+      whisperwoofUpdateProjectIntegration: (
+        projectId: string,
+        pluginId: string | null
+      ) => Promise<any>;
       whisperwoofGetProjectIntegrations: () => Promise<Record<string, string | null>>;
-      whisperwoofDispatchEntry: (entryId: string, pluginId: string, text: string) => Promise<{ success: boolean; message?: string; error?: string }>;
+      whisperwoofDispatchEntry: (
+        entryId: string,
+        pluginId: string,
+        text: string
+      ) => Promise<{ success: boolean; message?: string; error?: string }>;
 
       // WhisperWoof — at-rest encryption (vault). Status is pushed on every
       // change, including migration progress.
@@ -1580,17 +1848,25 @@ declare global {
       vaultUnlockWithPassword?: (password: string) => Promise<VaultResult>;
       vaultRecover?: (args: { phrase: string; newPassword: string }) => Promise<VaultResult>;
       vaultLock?: () => Promise<VaultResult>;
-      vaultChangePassword?: (args: { currentPassword: string; newPassword: string }) => Promise<VaultResult>;
+      vaultChangePassword?: (args: {
+        currentPassword: string;
+        newPassword: string;
+      }) => Promise<VaultResult>;
       // Turning Touch ID on needs the password: { enabled: true, reauth }.
       vaultSetTouchId?: (
         arg: boolean | { enabled: boolean; reauth: VaultReauth }
       ) => Promise<VaultResult>;
       /** Turning notesReadable on needs `reauth` (password or Touch ID). */
-      vaultSetPrefs?: (prefs: Partial<Omit<VaultPrefs, "touchId">>, reauth?: VaultReauth) => Promise<VaultResult>;
+      vaultSetPrefs?: (
+        prefs: Partial<Omit<VaultPrefs, "touchId">>,
+        reauth?: VaultReauth
+      ) => Promise<VaultResult>;
       /** Resume a migration or new recovery phrase that stopped with an error. */
       vaultRetry?: () => Promise<VaultResult>;
       vaultBeginNewPhrase?: (reauth: VaultReauth) => Promise<VaultNewPhraseResult>;
-      vaultCompleteNewPhrase?: (args: { confirmWords: Record<number, string> }) => Promise<VaultResult>;
+      vaultCompleteNewPhrase?: (args: {
+        confirmWords: Record<number, string>;
+      }) => Promise<VaultResult>;
       vaultDisable?: (reauth: VaultReauth) => Promise<VaultResult>;
     };
 

@@ -3,7 +3,7 @@ import { getSettings } from "../stores/settingsStore";
 import { isBuiltInMicrophone, resolvePreferredMicrophone } from "../utils/audioDeviceUtils";
 import { getUserMediaWithFallback } from "../whisperwoof/core/audio/preferred-mic";
 import logger from "../utils/logger";
-import type { MeetingIssue } from "../whisperwoof/ui/notes/meeting-issue";
+import { issueFromStreamError, type MeetingIssue } from "../whisperwoof/ui/notes/meeting-issue";
 
 export interface TranscriptSegment {
   id: string;
@@ -96,13 +96,22 @@ registerProcessor("meeting-pcm-processor", MeetingPCMProcessor);
   };
 })();
 
-const getMeetingMicConstraints = async (): Promise<MediaStreamConstraints> => {
+const getMeetingMicConstraints = async (): Promise<{
+  constraints: MediaStreamConstraints;
+  usedFallback: boolean;
+  fallbackReason?: string;
+}> => {
   const { preferBuiltInMic, selectedMicDeviceId } = getSettings();
   const micProcessing = {
     echoCancellation: false,
     noiseSuppression: false,
     autoGainControl: false,
   };
+  const result = (
+    constraints: MediaStreamConstraints,
+    usedFallback = false,
+    fallbackReason?: string
+  ) => ({ constraints, usedFallback, fallbackReason });
 
   if (preferBuiltInMic) {
     try {
@@ -112,12 +121,12 @@ const getMeetingMicConstraints = async (): Promise<MediaStreamConstraints> => {
       );
 
       if (builtInMic?.deviceId) {
-        return {
+        return result({
           audio: {
             deviceId: { exact: builtInMic.deviceId },
             ...micProcessing,
           },
-        };
+        });
       }
     } catch (err) {
       logger.debug(
@@ -132,12 +141,12 @@ const getMeetingMicConstraints = async (): Promise<MediaStreamConstraints> => {
     // The picked mic is a preference: unplugged, the meeting records the system default.
     const mic = await resolvePreferredMicrophone(getSettings());
     if (mic.deviceId) {
-      return {
+      return result({
         audio: {
           deviceId: { exact: mic.deviceId },
           ...micProcessing,
         },
-      };
+      });
     }
     if (mic.usedFallback) {
       logger.warn(
@@ -145,21 +154,24 @@ const getMeetingMicConstraints = async (): Promise<MediaStreamConstraints> => {
         { reason: mic.reason },
         "meeting"
       );
+      return result({ audio: micProcessing }, true, mic.reason);
     }
   }
 
-  return { audio: micProcessing };
+  return result({ audio: micProcessing });
 };
 
 /** Mic stream for a meeting; a mic that vanished since the check retries on the system default. */
-const openMeetingMic = (constraints: MediaStreamConstraints) =>
+const openMeetingMic = (constraints: MediaStreamConstraints, onFallback?: () => void) =>
   getUserMediaWithFallback(constraints, {
-    onFallback: (err) =>
+    onFallback: (err) => {
       logger.warn(
         "Meeting microphone unavailable, retrying with the system default",
         { error: (err as Error)?.name },
         "meeting"
-      ),
+      );
+      onFallback?.();
+    },
   });
 
 const createAudioPipeline = async ({
@@ -319,6 +331,7 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         setTranscript(result.transcript);
       } else if (result?.error) {
         setError(result.error);
+        setIssue({ kind: "stopFailed", detail: result.error, fatal: false });
       }
 
       // Log audio safety info
@@ -335,6 +348,7 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
       }
     } catch (err) {
       setError((err as Error).message);
+      setIssue({ kind: "stopFailed", detail: (err as Error).message, fatal: false });
       logger.error(
         "Meeting transcription stop failed",
         { error: (err as Error).message },
@@ -419,10 +433,14 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
 
         const startOpts = { ...getMeetingTranscriptionOptions(), noteId: target?.noteId };
         let micFailure: { name: string; message: string } | null = null;
+        let micFallback: string | null = null;
         const [startResult, micResult] = await Promise.all([
           window.electronAPI?.meetingTranscriptionStart?.(startOpts),
-          getMeetingMicConstraints().then((constraints) =>
-            openMeetingMic(constraints).catch((err) => {
+          getMeetingMicConstraints().then(({ constraints, usedFallback, fallbackReason }) => {
+            if (usedFallback) micFallback = fallbackReason || "preferred microphone unavailable";
+            return openMeetingMic(constraints, () => {
+              micFallback = micFallback || "preferred microphone unavailable";
+            }).catch((err) => {
               micFailure = {
                 name: (err as Error)?.name || "Error",
                 message: (err as Error)?.message || String(err),
@@ -433,8 +451,8 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
                 "meeting"
               );
               return null;
-            })
-          ),
+            });
+          }),
         ]);
 
         const streamsMs = performance.now() - startTime;
@@ -506,6 +524,9 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         } else if (!micResult && mic) {
           setError(mic.message);
           setIssue({ kind: "micUnavailable", detail: mic.message, fatal: false, code: mic.name });
+        } else if (micFallback) {
+          setError(micFallback);
+          setIssue({ kind: "micFallback", detail: micFallback, fatal: false });
         }
 
         const partialSetters = { mic: setMicPartial, system: setSystemPartial };
@@ -558,6 +579,8 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         const errorCleanup = window.electronAPI?.onMeetingTranscriptionError?.((err) => {
           setError(err);
           logger.error("Meeting transcription stream error", { error: err }, "meeting");
+          const streamIssue = issueFromStreamError(err);
+          if (streamIssue) setIssue(streamIssue);
         });
         if (errorCleanup) ipcCleanupsRef.current.push(errorCleanup);
 

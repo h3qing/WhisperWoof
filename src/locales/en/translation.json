@@ -1852,7 +1852,12 @@
       "micUnavailable": "Your microphone could not be opened, so only system audio is recording. ({{detail}})",
       "noAudioSourcePermission": "Nothing could be recorded because macOS is blocking access. Open System Settings > Privacy & Security, turn on WhisperWoof under Microphone and Screen & System Audio Recording, then restart the app. ({{detail}})",
       "noAudioSource": "Nothing could be recorded: no microphone or system audio source is available. ({{detail}})",
-      "startFailed": "{{detail}}"
+      "startFailed": "{{detail}}",
+      "alreadyRecording": "A recording is already running. Stop it first, then start a new one.",
+      "micFallback": "Your preferred microphone wasn't available, so this recording uses the system default. ({{detail}})",
+      "connectionLost": "The transcription connection was lost. Audio is saved locally so you can recover it. ({{detail}})",
+      "streamError": "Something went wrong with the recording. ({{detail}})",
+      "stopFailed": "The recording couldn't be finished cleanly. ({{detail}})"
     },
     "enhance": {
       "title": "Enhancement error"
