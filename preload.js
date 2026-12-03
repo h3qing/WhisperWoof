@@ -28,10 +28,19 @@ contextBridge.exposeInMainWorld("electronAPI", {
   showDictationPanel: () => ipcRenderer.invoke("show-dictation-panel"),
   onToggleDictation: registerListener("toggle-dictation", (callback) => () => callback()),
   onStartDictation: registerListener("start-dictation", (callback) => () => callback()),
-  onStopDictation: registerListener("stop-dictation", (callback) => (_event, hotkeyUsed) => callback(hotkeyUsed)),
-  onDictationRoute: registerListener("dictation-route", (callback) => (_event, hotkeyUsed) => callback(hotkeyUsed)),
+  onStopDictation: registerListener(
+    "stop-dictation",
+    (callback) => (_event, hotkeyUsed) => callback(hotkeyUsed)
+  ),
+  onDictationRoute: registerListener(
+    "dictation-route",
+    (callback) => (_event, hotkeyUsed) => callback(hotkeyUsed)
+  ),
   onCancelDictation: registerListener("cancel-dictation", (callback) => () => callback()),
-  onWhisperwoofEntrySaved: registerListener("whisperwoof-entry-saved", (callback) => (_event, info) => callback(info)),
+  onWhisperwoofEntrySaved: registerListener(
+    "whisperwoof-entry-saved",
+    (callback) => (_event, info) => callback(info)
+  ),
 
   // Database functions
   saveTranscription: (text, rawText, options) =>
@@ -564,6 +573,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on("accessibility-missing", listener);
     return () => ipcRenderer.removeListener("accessibility-missing", listener);
   },
+  onMeetingStartFailed: (callback) => {
+    const listener = (_event, data) => callback?.(data);
+    ipcRenderer.on("meeting-start-failed", listener);
+    return () => ipcRenderer.removeListener("meeting-start-failed", listener);
+  },
   checkAccessibilityTrusted: () => ipcRenderer.invoke("check-accessibility-trusted"),
 
   // Notify main process of activation mode changes (for Windows Push-to-Talk)
@@ -692,10 +706,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
   takePendingMeetingNavigation: () => ipcRenderer.invoke("meeting-take-pending-navigation"),
 
-  onMeetingState: registerListener(
-    "meeting-state",
-    (callback) => (_event, data) => callback(data)
-  ),
+  onMeetingState: registerListener("meeting-state", (callback) => (_event, data) => callback(data)),
 
   onUpdateNotificationData: registerListener(
     "update-notification-data",
@@ -722,20 +733,23 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // WhisperWoof: App automation
   whisperwoofDetectAutomation: (text) => ipcRenderer.invoke("whisperwoof-detect-automation", text),
-  whisperwoofExecuteAutomation: (commandId, appName) => ipcRenderer.invoke("whisperwoof-execute-automation", commandId, appName),
+  whisperwoofExecuteAutomation: (commandId, appName) =>
+    ipcRenderer.invoke("whisperwoof-execute-automation", commandId, appName),
   whisperwoofGetAutomationCommands: () => ipcRenderer.invoke("whisperwoof-get-automation-commands"),
 
   // WhisperWoof: Conversation memory
 
   // WhisperWoof: Agentic actions
   whisperwoofDetectAction: (text) => ipcRenderer.invoke("whisperwoof-detect-action", text),
-  whisperwoofPrepareAction: (text, options) => ipcRenderer.invoke("whisperwoof-prepare-action", text, options),
+  whisperwoofPrepareAction: (text, options) =>
+    ipcRenderer.invoke("whisperwoof-prepare-action", text, options),
   whisperwoofGetAvailableActions: () => ipcRenderer.invoke("whisperwoof-get-available-actions"),
 
   // WhisperWoof: Screen context
 
   // WhisperWoof: Entry chaining
-  whisperwoofLinkEntries: (childId, parentId) => ipcRenderer.invoke("whisperwoof-link-entries", childId, parentId),
+  whisperwoofLinkEntries: (childId, parentId) =>
+    ipcRenderer.invoke("whisperwoof-link-entries", childId, parentId),
   whisperwoofUnlinkEntry: (childId) => ipcRenderer.invoke("whisperwoof-unlink-entry", childId),
   whisperwoofGetChain: (entryId) => ipcRenderer.invoke("whisperwoof-get-chain", entryId),
   whisperwoofGetChainStats: () => ipcRenderer.invoke("whisperwoof-get-chain-stats"),
@@ -743,7 +757,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // WhisperWoof: Recurring capture
   whisperwoofGetSchedules: () => ipcRenderer.invoke("whisperwoof-get-schedules"),
   whisperwoofAddSchedule: (config) => ipcRenderer.invoke("whisperwoof-add-schedule", config),
-  whisperwoofUpdateSchedule: (id, updates) => ipcRenderer.invoke("whisperwoof-update-schedule", id, updates),
+  whisperwoofUpdateSchedule: (id, updates) =>
+    ipcRenderer.invoke("whisperwoof-update-schedule", id, updates),
   whisperwoofRemoveSchedule: (id) => ipcRenderer.invoke("whisperwoof-remove-schedule", id),
   whisperwoofGetSchedulePresets: () => ipcRenderer.invoke("whisperwoof-get-schedule-presets"),
 
@@ -753,8 +768,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   whisperwoofGetTemplates: () => ipcRenderer.invoke("whisperwoof-get-templates"),
   whisperwoofCreateTemplate: (config) => ipcRenderer.invoke("whisperwoof-create-template", config),
   whisperwoofDeleteTemplate: (id) => ipcRenderer.invoke("whisperwoof-delete-template", id),
-  whisperwoofRenderTemplate: (templateId, values) => ipcRenderer.invoke("whisperwoof-render-template", templateId, values),
-  whisperwoofGetNextSection: (templateId, filledSections) => ipcRenderer.invoke("whisperwoof-get-next-section", templateId, filledSections),
+  whisperwoofRenderTemplate: (templateId, values) =>
+    ipcRenderer.invoke("whisperwoof-render-template", templateId, values),
+  whisperwoofGetNextSection: (templateId, filledSections) =>
+    ipcRenderer.invoke("whisperwoof-get-next-section", templateId, filledSections),
 
   // WhisperWoof: Semantic search
 
@@ -763,7 +780,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // WhisperWoof: Webhooks
   whisperwoofGetWebhooks: () => ipcRenderer.invoke("whisperwoof-get-webhooks"),
   whisperwoofAddWebhook: (config) => ipcRenderer.invoke("whisperwoof-add-webhook", config),
-  whisperwoofUpdateWebhook: (id, updates) => ipcRenderer.invoke("whisperwoof-update-webhook", id, updates),
+  whisperwoofUpdateWebhook: (id, updates) =>
+    ipcRenderer.invoke("whisperwoof-update-webhook", id, updates),
   whisperwoofRemoveWebhook: (id) => ipcRenderer.invoke("whisperwoof-remove-webhook", id),
   whisperwoofTestWebhook: (id) => ipcRenderer.invoke("whisperwoof-test-webhook", id),
   whisperwoofGetDeliveryLog: (limit) => ipcRenderer.invoke("whisperwoof-get-delivery-log", limit),
@@ -772,71 +790,90 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // WhisperWoof: Keybinding customization
   whisperwoofGetKeybindings: () => ipcRenderer.invoke("whisperwoof-get-keybindings"),
-  whisperwoofRebindAction: (actionId, newKey) => ipcRenderer.invoke("whisperwoof-rebind-action", actionId, newKey),
-  whisperwoofResetKeybinding: (actionId) => ipcRenderer.invoke("whisperwoof-reset-keybinding", actionId),
+  whisperwoofRebindAction: (actionId, newKey) =>
+    ipcRenderer.invoke("whisperwoof-rebind-action", actionId, newKey),
+  whisperwoofResetKeybinding: (actionId) =>
+    ipcRenderer.invoke("whisperwoof-reset-keybinding", actionId),
   whisperwoofResetAllKeybindings: () => ipcRenderer.invoke("whisperwoof-reset-all-keybindings"),
   whisperwoofExportKeybindings: () => ipcRenderer.invoke("whisperwoof-export-keybindings"),
-  whisperwoofImportKeybindings: (data) => ipcRenderer.invoke("whisperwoof-import-keybindings", data),
-  whisperwoofGetKeybindingCategories: () => ipcRenderer.invoke("whisperwoof-get-keybinding-categories"),
+  whisperwoofImportKeybindings: (data) =>
+    ipcRenderer.invoke("whisperwoof-import-keybindings", data),
+  whisperwoofGetKeybindingCategories: () =>
+    ipcRenderer.invoke("whisperwoof-get-keybinding-categories"),
 
   // WhisperWoof: Privacy lock
   whisperwoofPrivacyEnable: (options) => ipcRenderer.invoke("whisperwoof-privacy-enable", options),
   whisperwoofPrivacyDisable: () => ipcRenderer.invoke("whisperwoof-privacy-disable"),
   whisperwoofPrivacyState: () => ipcRenderer.invoke("whisperwoof-privacy-state"),
   whisperwoofPrivacyCheckUrl: (url) => ipcRenderer.invoke("whisperwoof-privacy-check-url", url),
-  whisperwoofPrivacyCheckProvider: (providerId) => ipcRenderer.invoke("whisperwoof-privacy-check-provider", providerId),
+  whisperwoofPrivacyCheckProvider: (providerId) =>
+    ipcRenderer.invoke("whisperwoof-privacy-check-provider", providerId),
   whisperwoofPrivacyOverrides: () => ipcRenderer.invoke("whisperwoof-privacy-overrides"),
-  whisperwoofPrivacySettings: (updates) => ipcRenderer.invoke("whisperwoof-privacy-settings", updates),
+  whisperwoofPrivacySettings: (updates) =>
+    ipcRenderer.invoke("whisperwoof-privacy-settings", updates),
 
   // WhisperWoof: Entry tagging
   whisperwoofGetTags: () => ipcRenderer.invoke("whisperwoof-get-tags"),
   whisperwoofCreateTag: (name, color) => ipcRenderer.invoke("whisperwoof-create-tag", name, color),
   whisperwoofUpdateTag: (id, updates) => ipcRenderer.invoke("whisperwoof-update-tag", id, updates),
   whisperwoofDeleteTag: (id) => ipcRenderer.invoke("whisperwoof-delete-tag", id),
-  whisperwoofAddTagToEntry: (entryId, tagId) => ipcRenderer.invoke("whisperwoof-add-tag-to-entry", entryId, tagId),
-  whisperwoofRemoveTagFromEntry: (entryId, tagId) => ipcRenderer.invoke("whisperwoof-remove-tag-from-entry", entryId, tagId),
+  whisperwoofAddTagToEntry: (entryId, tagId) =>
+    ipcRenderer.invoke("whisperwoof-add-tag-to-entry", entryId, tagId),
+  whisperwoofRemoveTagFromEntry: (entryId, tagId) =>
+    ipcRenderer.invoke("whisperwoof-remove-tag-from-entry", entryId, tagId),
   whisperwoofGetEntryTags: (entryId) => ipcRenderer.invoke("whisperwoof-get-entry-tags", entryId),
-  whisperwoofGetEntriesByTag: (tagId, limit) => ipcRenderer.invoke("whisperwoof-get-entries-by-tag", tagId, limit),
-  whisperwoofBulkTagEntries: (entryIds, tagId) => ipcRenderer.invoke("whisperwoof-bulk-tag-entries", entryIds, tagId),
+  whisperwoofGetEntriesByTag: (tagId, limit) =>
+    ipcRenderer.invoke("whisperwoof-get-entries-by-tag", tagId, limit),
+  whisperwoofBulkTagEntries: (entryIds, tagId) =>
+    ipcRenderer.invoke("whisperwoof-bulk-tag-entries", entryIds, tagId),
   whisperwoofGetTagStats: () => ipcRenderer.invoke("whisperwoof-get-tag-stats"),
 
   // WhisperWoof: Focus mode
   whisperwoofFocusStart: (options) => ipcRenderer.invoke("whisperwoof-focus-start", options),
   whisperwoofFocusEnd: (summary) => ipcRenderer.invoke("whisperwoof-focus-end", summary),
   whisperwoofFocusActive: () => ipcRenderer.invoke("whisperwoof-focus-active"),
-  whisperwoofFocusRecordEntry: (entryId, wordCount) => ipcRenderer.invoke("whisperwoof-focus-record-entry", entryId, wordCount),
+  whisperwoofFocusRecordEntry: (entryId, wordCount) =>
+    ipcRenderer.invoke("whisperwoof-focus-record-entry", entryId, wordCount),
   whisperwoofFocusStats: () => ipcRenderer.invoke("whisperwoof-focus-stats"),
   whisperwoofFocusHistory: (options) => ipcRenderer.invoke("whisperwoof-focus-history", options),
   whisperwoofFocusPresets: () => ipcRenderer.invoke("whisperwoof-focus-presets"),
 
   // WhisperWoof: Streaming transcription
-  whisperwoofStreamingFormat: (text, maxChars) => ipcRenderer.invoke("whisperwoof-streaming-format", text, maxChars),
-  whisperwoofStreamingDiff: (oldText, newText) => ipcRenderer.invoke("whisperwoof-streaming-diff", oldText, newText),
+  whisperwoofStreamingFormat: (text, maxChars) =>
+    ipcRenderer.invoke("whisperwoof-streaming-format", text, maxChars),
+  whisperwoofStreamingDiff: (oldText, newText) =>
+    ipcRenderer.invoke("whisperwoof-streaming-diff", oldText, newText),
 
   // WhisperWoof: Intent capture
 
   // WhisperWoof: Vibe coding
-  whisperwoofGetCodingPrompt: (bundleId, spokenText) => ipcRenderer.invoke("whisperwoof-get-coding-prompt", bundleId, spokenText),
+  whisperwoofGetCodingPrompt: (bundleId, spokenText) =>
+    ipcRenderer.invoke("whisperwoof-get-coding-prompt", bundleId, spokenText),
 
   // WhisperWoof: Language detection
   whisperwoofDetectLanguage: (text) => ipcRenderer.invoke("whisperwoof-detect-language", text),
   whisperwoofGetSupportedLanguages: () => ipcRenderer.invoke("whisperwoof-get-supported-languages"),
 
   // WhisperWoof: Settings export/import
-  whisperwoofExportSettings: (options) => ipcRenderer.invoke("whisperwoof-export-settings", options),
-  whisperwoofImportSettings: (bundle, options) => ipcRenderer.invoke("whisperwoof-import-settings", bundle, options),
+  whisperwoofExportSettings: (options) =>
+    ipcRenderer.invoke("whisperwoof-export-settings", options),
+  whisperwoofImportSettings: (bundle, options) =>
+    ipcRenderer.invoke("whisperwoof-import-settings", bundle, options),
   whisperwoofSaveExportFile: (bundle) => ipcRenderer.invoke("whisperwoof-save-export-file", bundle),
   whisperwoofLoadImportFile: () => ipcRenderer.invoke("whisperwoof-load-import-file"),
 
   // WhisperWoof: Custom vocabulary
   whisperwoofGetVocabulary: (options) => ipcRenderer.invoke("whisperwoof-get-vocabulary", options),
   whisperwoofAddWord: (word, options) => ipcRenderer.invoke("whisperwoof-add-word", word, options),
-  whisperwoofUpdateWord: (id, updates) => ipcRenderer.invoke("whisperwoof-update-word", id, updates),
+  whisperwoofUpdateWord: (id, updates) =>
+    ipcRenderer.invoke("whisperwoof-update-word", id, updates),
   whisperwoofRemoveWord: (id) => ipcRenderer.invoke("whisperwoof-remove-word", id),
-  whisperwoofImportWords: (words, category) => ipcRenderer.invoke("whisperwoof-import-words", words, category),
+  whisperwoofImportWords: (words, category) =>
+    ipcRenderer.invoke("whisperwoof-import-words", words, category),
   whisperwoofGetVocabularyStats: () => ipcRenderer.invoke("whisperwoof-get-vocabulary-stats"),
   whisperwoofGetSttHints: (bundleId) => ipcRenderer.invoke("whisperwoof-get-stt-hints", bundleId),
-  whisperwoofGetVocabularyForApp: (bundleId) => ipcRenderer.invoke("whisperwoof-get-vocabulary-for-app", bundleId),
+  whisperwoofGetVocabularyForApp: (bundleId) =>
+    ipcRenderer.invoke("whisperwoof-get-vocabulary-for-app", bundleId),
   whisperwoofGetTrackedApps: () => ipcRenderer.invoke("whisperwoof-get-tracked-apps"),
   whisperwoofApplyMemoryReplacements: (text) =>
     ipcRenderer.invoke("whisperwoof-apply-memory-replacements", text),
@@ -846,9 +883,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   whisperwoofGetPackDetails: (packId) => ipcRenderer.invoke("whisperwoof-get-pack-details", packId),
   whisperwoofEnablePack: (packId) => ipcRenderer.invoke("whisperwoof-enable-pack", packId),
   whisperwoofDisablePack: (packId) => ipcRenderer.invoke("whisperwoof-disable-pack", packId),
-  whisperwoofTogglePackEntry: (packId, word) => ipcRenderer.invoke("whisperwoof-toggle-pack-entry", packId, word),
+  whisperwoofTogglePackEntry: (packId, word) =>
+    ipcRenderer.invoke("whisperwoof-toggle-pack-entry", packId, word),
   whisperwoofGetEnabledPackIds: () => ipcRenderer.invoke("whisperwoof-get-enabled-pack-ids"),
-  whisperwoofGetPackEnhancedPrompt: (bundleId) => ipcRenderer.invoke("whisperwoof-get-pack-enhanced-prompt", bundleId),
+  whisperwoofGetPackEnhancedPrompt: (bundleId) =>
+    ipcRenderer.invoke("whisperwoof-get-pack-enhanced-prompt", bundleId),
 
   // WhisperWoof: Telegram companion
   whisperwoofTelegramSyncStatus: () => ipcRenderer.invoke("whisperwoof-telegram-sync-status"),
@@ -866,15 +905,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("whisperwoof-cardputer-set-enabled", enabled === true),
   whisperwoofCardputerPickRoot: () => ipcRenderer.invoke("whisperwoof-cardputer-pick-root"),
   whisperwoofNotesList: () => ipcRenderer.invoke("whisperwoof-notes-list"),
-  whisperwoofNotesUpdate: (name, body) => ipcRenderer.invoke("whisperwoof-notes-update", name, body),
+  whisperwoofNotesUpdate: (name, body) =>
+    ipcRenderer.invoke("whisperwoof-notes-update", name, body),
   whisperwoofNotesTrash: (name) => ipcRenderer.invoke("whisperwoof-notes-trash", name),
   whisperwoofNotesReveal: (name) => ipcRenderer.invoke("whisperwoof-notes-reveal", name),
   whisperwoofNotesOpenFolder: () => ipcRenderer.invoke("whisperwoof-notes-open-folder"),
   whisperwoofNotesWatch: () => ipcRenderer.invoke("whisperwoof-notes-watch"),
-  onWhisperwoofNotesChanged: registerListener("whisperwoof-notes-changed", (callback) => () => callback()),
+  onWhisperwoofNotesChanged: registerListener(
+    "whisperwoof-notes-changed",
+    (callback) => () => callback()
+  ),
   whisperwoofOpenVoiceNote: (name) => ipcRenderer.invoke("whisperwoof-open-voice-note", name),
   whisperwoofSaveProjectNote: (text) => ipcRenderer.invoke("whisperwoof-save-project-note", text),
-  whisperwoofNotesLinkEntry: (name, entryId) => ipcRenderer.invoke("whisperwoof-notes-link-entry", name, entryId),
+  whisperwoofNotesLinkEntry: (name, entryId) =>
+    ipcRenderer.invoke("whisperwoof-notes-link-entry", name, entryId),
 
   // At-rest encryption (vault). Keys stay in the main process; only
   // passwords and the recovery phrase flow in, and status flows out.
@@ -901,23 +945,28 @@ contextBridge.exposeInMainWorld("electronAPI", {
   whisperwoofNotesSetProject: (name, projectId) =>
     ipcRenderer.invoke("whisperwoof-notes-set-project", name, projectId),
   whisperwoofGetDefaultProject: () => ipcRenderer.invoke("whisperwoof-get-default-project"),
-  whisperwoofSetDefaultProject: (projectId) => ipcRenderer.invoke("whisperwoof-set-default-project", projectId),
-  whisperwoofEntryRecordingId: (entryId) => ipcRenderer.invoke("whisperwoof-entry-recording-id", entryId),
+  whisperwoofSetDefaultProject: (projectId) =>
+    ipcRenderer.invoke("whisperwoof-set-default-project", projectId),
+  whisperwoofEntryRecordingId: (entryId) =>
+    ipcRenderer.invoke("whisperwoof-entry-recording-id", entryId),
   onWhisperwoofNavigateVoiceNote: registerListener(
     "whisperwoof-navigate-voice-note",
     (callback) => (_event, name) => callback(name)
   ),
 
   // WhisperWoof: History entries (voice + clipboard unified view)
-  whisperwoofGetEntries: (limit, offset) => ipcRenderer.invoke("whisperwoof-get-entries", limit, offset),
+  whisperwoofGetEntries: (limit, offset) =>
+    ipcRenderer.invoke("whisperwoof-get-entries", limit, offset),
   whisperwoofGetEntriesBySource: (source, limit, offset) =>
     ipcRenderer.invoke("whisperwoof-get-entries-by-source", source, limit, offset),
-  whisperwoofSearchEntries: (query, limit) => ipcRenderer.invoke("whisperwoof-search-entries", query, limit),
+  whisperwoofSearchEntries: (query, limit) =>
+    ipcRenderer.invoke("whisperwoof-search-entries", query, limit),
   whisperwoofDeleteEntry: (id) => ipcRenderer.invoke("whisperwoof-delete-entry", id),
   whisperwoofToggleFavorite: (id) => ipcRenderer.invoke("whisperwoof-toggle-favorite", id),
   whisperwoofGetFavorites: (limit) => ipcRenderer.invoke("whisperwoof-get-favorites", limit),
   whisperwoofGetImage: (imagePath) => ipcRenderer.invoke("whisperwoof-get-image", imagePath),
-  whisperwoofClipboardToggle: (enabled) => ipcRenderer.invoke("whisperwoof-clipboard-toggle", enabled),
+  whisperwoofClipboardToggle: (enabled) =>
+    ipcRenderer.invoke("whisperwoof-clipboard-toggle", enabled),
   whisperwoofClipboardMonitoring: () => ipcRenderer.invoke("whisperwoof-clipboard-monitoring"),
   // Clipboard view (items by id; see bridge/clipboard-store.js)
   whisperwoofClipboardList: (options) => ipcRenderer.invoke("whisperwoof-clipboard-list", options),
@@ -927,18 +976,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("whisperwoof-clipboard-preview", id, options),
   whisperwoofClipboardToNote: (id) => ipcRenderer.invoke("whisperwoof-clipboard-to-note", id),
   whisperwoofClipboardRemove: (ids) => ipcRenderer.invoke("whisperwoof-clipboard-remove", ids),
-  whisperwoofClipboardClear: (options) => ipcRenderer.invoke("whisperwoof-clipboard-clear", options),
-  whisperwoofClipboardPin: (id, pinned) => ipcRenderer.invoke("whisperwoof-clipboard-pin", id, pinned),
+  whisperwoofClipboardClear: (options) =>
+    ipcRenderer.invoke("whisperwoof-clipboard-clear", options),
+  whisperwoofClipboardPin: (id, pinned) =>
+    ipcRenderer.invoke("whisperwoof-clipboard-pin", id, pinned),
   whisperwoofClipboardSetRetention: (retention) =>
     ipcRenderer.invoke("whisperwoof-clipboard-set-retention", retention),
   whisperwoofClipboardSetCapture: (capture) =>
     ipcRenderer.invoke("whisperwoof-clipboard-set-capture", capture),
   whisperwoofClipboardReveal: (id) => ipcRenderer.invoke("whisperwoof-clipboard-reveal", id),
-  whisperwoofSearchEverything: (query) => ipcRenderer.invoke("whisperwoof-search-everything", query),
+  whisperwoofSearchEverything: (query) =>
+    ipcRenderer.invoke("whisperwoof-search-everything", query),
   whisperwoofClipboardSetImageText: (settings) =>
     ipcRenderer.invoke("whisperwoof-clipboard-set-image-text", settings),
   whisperwoofClipboardImageText: (id) => ipcRenderer.invoke("whisperwoof-clipboard-image-text", id),
-  whisperwoofClipboardCopyImageText: (id) => ipcRenderer.invoke("whisperwoof-clipboard-copy-image-text", id),
+  whisperwoofClipboardCopyImageText: (id) =>
+    ipcRenderer.invoke("whisperwoof-clipboard-copy-image-text", id),
   onClipboardImageTextStatus: (callback) => {
     const handler = (_event, status) => callback(status);
     ipcRenderer.on("whisperwoof-clipboard-image-text-status", handler);
@@ -952,23 +1005,29 @@ contextBridge.exposeInMainWorld("electronAPI", {
   whisperwoofNotesAttachment: (ref) => ipcRenderer.invoke("whisperwoof-notes-attachment", ref),
   // WhisperWoof: Regenerate an entry from its stored audio (History → Regenerate)
   whisperwoofRegenerateOptions: (id) => ipcRenderer.invoke("whisperwoof-regenerate-options", id),
-  whisperwoofRegenerateStt: (id, request) => ipcRenderer.invoke("whisperwoof-regenerate-stt", id, request),
+  whisperwoofRegenerateStt: (id, request) =>
+    ipcRenderer.invoke("whisperwoof-regenerate-stt", id, request),
   whisperwoofUpdateEntry: (id, patch) => ipcRenderer.invoke("whisperwoof-update-entry", id, patch),
 
   // WhisperWoof: Projects — named buckets for voice capture routing
   whisperwoofCreateProject: (name) => ipcRenderer.invoke("whisperwoof-create-project", name),
   whisperwoofGetProjects: () => ipcRenderer.invoke("whisperwoof-get-projects"),
   whisperwoofDeleteProject: (id) => ipcRenderer.invoke("whisperwoof-delete-project", id),
-  whisperwoofRenameProject: (id, name) => ipcRenderer.invoke("whisperwoof-rename-project", id, name),
-  whisperwoofGetProjectEntries: (projectId, limit) => ipcRenderer.invoke("whisperwoof-get-project-entries", projectId, limit),
+  whisperwoofRenameProject: (id, name) =>
+    ipcRenderer.invoke("whisperwoof-rename-project", id, name),
+  whisperwoofGetProjectEntries: (projectId, limit) =>
+    ipcRenderer.invoke("whisperwoof-get-project-entries", projectId, limit),
 
   // WhisperWoof: Model advisor — recommend model based on system memory
-  whisperwoofGetModelRecommendation: () => ipcRenderer.invoke("whisperwoof-get-model-recommendation"),
-  whisperwoofGetModelFailureAdvice: (model, stderr) => ipcRenderer.invoke("whisperwoof-get-model-failure-advice", model, stderr),
+  whisperwoofGetModelRecommendation: () =>
+    ipcRenderer.invoke("whisperwoof-get-model-recommendation"),
+  whisperwoofGetModelFailureAdvice: (model, stderr) =>
+    ipcRenderer.invoke("whisperwoof-get-model-failure-advice", model, stderr),
 
   // WhisperWoof: File import — upload audio files for transcription
   whisperwoofImportAudio: (filePath) => ipcRenderer.invoke("whisperwoof-import-audio", filePath),
-  whisperwoofImportSupportedExtensions: () => ipcRenderer.invoke("whisperwoof-import-supported-extensions"),
+  whisperwoofImportSupportedExtensions: () =>
+    ipcRenderer.invoke("whisperwoof-import-supported-extensions"),
 
   // WhisperWoof: Meeting transcription — bridge to bf_entries with source='meeting'
   whisperwoofMeetingStart: (options) => ipcRenderer.invoke("whisperwoof-meeting-start", options),
@@ -981,34 +1040,45 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // WhisperWoof: Context-aware polish
   whisperwoofDetectContext: () => ipcRenderer.invoke("whisperwoof-detect-context"),
   whisperwoofGetAppPresetMap: () => ipcRenderer.invoke("whisperwoof-get-app-preset-map"),
-  whisperwoofSetAppPreset: (bundleId, presetId) => ipcRenderer.invoke("whisperwoof-set-app-preset", bundleId, presetId),
+  whisperwoofSetAppPreset: (bundleId, presetId) =>
+    ipcRenderer.invoke("whisperwoof-set-app-preset", bundleId, presetId),
 
   // WhisperWoof: Plugin management (MCP server plugins)
   whisperwoofGetPlugins: () => ipcRenderer.invoke("whisperwoof-get-plugins"),
-  whisperwoofUpdatePlugin: (id, updates) => ipcRenderer.invoke("whisperwoof-update-plugin", id, updates),
+  whisperwoofUpdatePlugin: (id, updates) =>
+    ipcRenderer.invoke("whisperwoof-update-plugin", id, updates),
   whisperwoofAddPlugin: (config) => ipcRenderer.invoke("whisperwoof-add-plugin", config),
   whisperwoofRemovePlugin: (id) => ipcRenderer.invoke("whisperwoof-remove-plugin", id),
 
   // WhisperWoof: Project → MCP plugin dispatch
-  whisperwoofUpdateProjectIntegration: (projectId, pluginId) => ipcRenderer.invoke("whisperwoof-update-project-integration", projectId, pluginId),
-  whisperwoofGetProjectIntegrations: () => ipcRenderer.invoke("whisperwoof-get-project-integrations"),
-  whisperwoofDispatchEntry: (entryId, pluginId, text) => ipcRenderer.invoke("whisperwoof-dispatch-entry", entryId, pluginId, text),
+  whisperwoofUpdateProjectIntegration: (projectId, pluginId) =>
+    ipcRenderer.invoke("whisperwoof-update-project-integration", projectId, pluginId),
+  whisperwoofGetProjectIntegrations: () =>
+    ipcRenderer.invoke("whisperwoof-get-project-integrations"),
+  whisperwoofDispatchEntry: (entryId, pluginId, text) =>
+    ipcRenderer.invoke("whisperwoof-dispatch-entry", entryId, pluginId, text),
 
   // Storage Manager
   whisperwoofStorageUsage: () => ipcRenderer.invoke("whisperwoof-storage-usage"),
-  whisperwoofStorageEntries: (options) => ipcRenderer.invoke("whisperwoof-storage-entries", options),
-  whisperwoofStorageDeleteBatch: (ids) => ipcRenderer.invoke("whisperwoof-storage-delete-batch", ids),
-  whisperwoofStorageDeleteBySource: (source) => ipcRenderer.invoke("whisperwoof-storage-delete-by-source", source),
-  whisperwoofStorageDeleteOlder: (days) => ipcRenderer.invoke("whisperwoof-storage-delete-older", days),
+  whisperwoofStorageEntries: (options) =>
+    ipcRenderer.invoke("whisperwoof-storage-entries", options),
+  whisperwoofStorageDeleteBatch: (ids) =>
+    ipcRenderer.invoke("whisperwoof-storage-delete-batch", ids),
+  whisperwoofStorageDeleteBySource: (source) =>
+    ipcRenderer.invoke("whisperwoof-storage-delete-by-source", source),
+  whisperwoofStorageDeleteOlder: (days) =>
+    ipcRenderer.invoke("whisperwoof-storage-delete-older", days),
   whisperwoofStorageExport: (ids) => ipcRenderer.invoke("whisperwoof-storage-export", ids),
   whisperwoofStorageCleanupOrphans: () => ipcRenderer.invoke("whisperwoof-storage-cleanup-orphans"),
 
   // Eval Dataset
-  whisperwoofRateTranscription: (params) => ipcRenderer.invoke("whisperwoof-rate-transcription", params),
+  whisperwoofRateTranscription: (params) =>
+    ipcRenderer.invoke("whisperwoof-rate-transcription", params),
   whisperwoofGetEvalEntries: (filter) => ipcRenderer.invoke("whisperwoof-get-eval-entries", filter),
   whisperwoofGetEvalStats: () => ipcRenderer.invoke("whisperwoof-get-eval-stats"),
   whisperwoofDeleteEvalEntry: (id) => ipcRenderer.invoke("whisperwoof-delete-eval-entry", id),
 
   // STT Model Comparison
-  whisperwoofTranscribeWithModel: (audioBlob, model) => ipcRenderer.invoke("whisperwoof-transcribe-with-model", audioBlob, model),
+  whisperwoofTranscribeWithModel: (audioBlob, model) =>
+    ipcRenderer.invoke("whisperwoof-transcribe-with-model", audioBlob, model),
 });

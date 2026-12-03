@@ -1713,6 +1713,22 @@
       "message": "Transcripción en tiempo real disponible con Pro",
       "upgrade": "Mejorar"
     },
+    "recordingIssues": {
+      "titleFailed": "No se pudo iniciar la grabación",
+      "titlePartial": "La grabación empezó con una sola fuente",
+      "systemAudioPermission": "No se está capturando el audio de los demás participantes: macOS bloqueó el audio del sistema. Tu micrófono sí está grabando. Abre Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y audio del sistema, activa WhisperWoof y reinicia la app. ({{detail}})",
+      "systemAudioFailed": "No se pudo iniciar el audio de los demás participantes, así que solo graba tu micrófono. ({{detail}})",
+      "micBlocked": "Tu micrófono está bloqueado, así que solo se graba el audio del sistema. Abre Ajustes del Sistema > Privacidad y seguridad > Micrófono, activa WhisperWoof y reinicia la app. ({{detail}})",
+      "micUnavailable": "No se pudo abrir tu micrófono, así que solo se graba el audio del sistema. ({{detail}})",
+      "noAudioSourcePermission": "No se pudo grabar nada porque macOS bloquea el acceso. Abre Ajustes del Sistema > Privacidad y seguridad, activa WhisperWoof en Micrófono y en Grabación de pantalla y audio del sistema, y reinicia la app. ({{detail}})",
+      "noAudioSource": "No se pudo grabar nada: no hay micrófono ni audio del sistema disponible. ({{detail}})",
+      "startFailed": "{{detail}}",
+      "alreadyRecording": "Ya hay una grabación en curso. Deténla primero y luego inicia una nueva.",
+      "micFallback": "Tu micrófono preferido no estaba disponible, así que esta grabación usa el predeterminado del sistema. ({{detail}})",
+      "connectionLost": "Se perdió la conexión de transcripción. El audio está guardado en el dispositivo y se puede recuperar. ({{detail}})",
+      "streamError": "Algo salió mal con la grabación. ({{detail}})",
+      "stopFailed": "No se pudo terminar la grabación correctamente. ({{detail}})"
+    },
     "enhance": {
       "title": "Error de mejora"
     },

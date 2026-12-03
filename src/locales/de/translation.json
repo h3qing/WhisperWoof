@@ -1713,6 +1713,22 @@
       "message": "Echtzeit-Transkription mit Pro verfügbar",
       "upgrade": "Upgraden"
     },
+    "recordingIssues": {
+      "titleFailed": "Aufnahme konnte nicht starten",
+      "titlePartial": "Aufnahme läuft mit nur einer Quelle",
+      "systemAudioPermission": "Der Ton der anderen Teilnehmer wird nicht aufgenommen: macOS blockiert Systemaudio. Dein Mikrofon nimmt auf. Öffne Systemeinstellungen > Datenschutz & Sicherheit > Bildschirm- & Systemaudioaufnahme, aktiviere WhisperWoof und starte die App neu. ({{detail}})",
+      "systemAudioFailed": "Der Ton der anderen Teilnehmer konnte nicht starten, es nimmt nur dein Mikrofon auf. ({{detail}})",
+      "micBlocked": "Dein Mikrofon ist blockiert, es wird nur Systemaudio aufgenommen. Öffne Systemeinstellungen > Datenschutz & Sicherheit > Mikrofon, aktiviere WhisperWoof und starte die App neu. ({{detail}})",
+      "micUnavailable": "Dein Mikrofon konnte nicht geöffnet werden, es wird nur Systemaudio aufgenommen. ({{detail}})",
+      "noAudioSourcePermission": "Es konnte nichts aufgenommen werden, weil macOS den Zugriff blockiert. Öffne Systemeinstellungen > Datenschutz & Sicherheit, aktiviere WhisperWoof unter Mikrofon und Bildschirm- & Systemaudioaufnahme und starte die App neu. ({{detail}})",
+      "noAudioSource": "Es konnte nichts aufgenommen werden: kein Mikrofon und keine Systemaudioquelle verfügbar. ({{detail}})",
+      "startFailed": "{{detail}}",
+      "alreadyRecording": "Es läuft bereits eine Aufnahme. Stoppe sie zuerst, dann starte eine neue.",
+      "micFallback": "Dein bevorzugtes Mikrofon war nicht verfügbar, daher nimmt diese Aufnahme das Systemstandardmikrofon. ({{detail}})",
+      "connectionLost": "Die Transkriptionsverbindung ist abgebrochen. Audio ist lokal gespeichert und kann wiederhergestellt werden. ({{detail}})",
+      "streamError": "Bei der Aufnahme ist etwas schiefgegangen. ({{detail}})",
+      "stopFailed": "Die Aufnahme konnte nicht sauber beendet werden. ({{detail}})"
+    },
     "enhance": {
       "title": "Verbesserungsfehler"
     },

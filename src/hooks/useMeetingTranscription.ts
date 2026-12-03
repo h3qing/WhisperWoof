@@ -3,6 +3,7 @@ import { getSettings } from "../stores/settingsStore";
 import { isBuiltInMicrophone, resolvePreferredMicrophone } from "../utils/audioDeviceUtils";
 import { getUserMediaWithFallback } from "../whisperwoof/core/audio/preferred-mic";
 import logger from "../utils/logger";
+import { issueFromStreamError, type MeetingIssue } from "../whisperwoof/ui/notes/meeting-issue";
 
 export interface TranscriptSegment {
   id: string;
@@ -22,6 +23,8 @@ interface UseMeetingTranscriptionReturn {
   micPartial: string;
   systemPartial: string;
   error: string | null;
+  /** Why the last start failed, or started with only one audio source. Null when it went fine. */
+  issue: MeetingIssue | null;
   /** The recording is transcribed on this Mac, and the main process saves it to its note. */
   savesToNote: boolean;
   prepareTranscription: () => Promise<void>;
@@ -93,13 +96,22 @@ registerProcessor("meeting-pcm-processor", MeetingPCMProcessor);
   };
 })();
 
-const getMeetingMicConstraints = async (): Promise<MediaStreamConstraints> => {
+const getMeetingMicConstraints = async (): Promise<{
+  constraints: MediaStreamConstraints;
+  usedFallback: boolean;
+  fallbackReason?: string;
+}> => {
   const { preferBuiltInMic, selectedMicDeviceId } = getSettings();
   const micProcessing = {
     echoCancellation: false,
     noiseSuppression: false,
     autoGainControl: false,
   };
+  const result = (
+    constraints: MediaStreamConstraints,
+    usedFallback = false,
+    fallbackReason?: string
+  ) => ({ constraints, usedFallback, fallbackReason });
 
   if (preferBuiltInMic) {
     try {
@@ -109,12 +121,12 @@ const getMeetingMicConstraints = async (): Promise<MediaStreamConstraints> => {
       );
 
       if (builtInMic?.deviceId) {
-        return {
+        return result({
           audio: {
             deviceId: { exact: builtInMic.deviceId },
             ...micProcessing,
           },
-        };
+        });
       }
     } catch (err) {
       logger.debug(
@@ -129,12 +141,12 @@ const getMeetingMicConstraints = async (): Promise<MediaStreamConstraints> => {
     // The picked mic is a preference: unplugged, the meeting records the system default.
     const mic = await resolvePreferredMicrophone(getSettings());
     if (mic.deviceId) {
-      return {
+      return result({
         audio: {
           deviceId: { exact: mic.deviceId },
           ...micProcessing,
         },
-      };
+      });
     }
     if (mic.usedFallback) {
       logger.warn(
@@ -142,21 +154,24 @@ const getMeetingMicConstraints = async (): Promise<MediaStreamConstraints> => {
         { reason: mic.reason },
         "meeting"
       );
+      return result({ audio: micProcessing }, true, mic.reason);
     }
   }
 
-  return { audio: micProcessing };
+  return result({ audio: micProcessing });
 };
 
 /** Mic stream for a meeting; a mic that vanished since the check retries on the system default. */
-const openMeetingMic = (constraints: MediaStreamConstraints) =>
+const openMeetingMic = (constraints: MediaStreamConstraints, onFallback?: () => void) =>
   getUserMediaWithFallback(constraints, {
-    onFallback: (err) =>
+    onFallback: (err) => {
       logger.warn(
         "Meeting microphone unavailable, retrying with the system default",
         { error: (err as Error)?.name },
         "meeting"
-      ),
+      );
+      onFallback?.();
+    },
   });
 
 const createAudioPipeline = async ({
@@ -247,6 +262,7 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
   const [micPartial, setMicPartial] = useState("");
   const [systemPartial, setSystemPartial] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [issue, setIssue] = useState<MeetingIssue | null>(null);
   const [savesToNote, setSavesToNote] = useState(false);
 
   const micContextRef = useRef<AudioContext | null>(null);
@@ -315,6 +331,7 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         setTranscript(result.transcript);
       } else if (result?.error) {
         setError(result.error);
+        setIssue({ kind: "stopFailed", detail: result.error, fatal: false });
       }
 
       // Log audio safety info
@@ -331,6 +348,7 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
       }
     } catch (err) {
       setError((err as Error).message);
+      setIssue({ kind: "stopFailed", detail: (err as Error).message, fatal: false });
       logger.error(
         "Meeting transcription stop failed",
         { error: (err as Error).message },
@@ -392,6 +410,7 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
       setMicPartial("");
       setSystemPartial("");
       setError(null);
+      setIssue(null);
       setSavesToNote(false);
 
       // Set recording state immediately for instant UI feedback
@@ -413,18 +432,27 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         const startTime = performance.now();
 
         const startOpts = { ...getMeetingTranscriptionOptions(), noteId: target?.noteId };
+        let micFailure: { name: string; message: string } | null = null;
+        let micFallback: string | null = null;
         const [startResult, micResult] = await Promise.all([
           window.electronAPI?.meetingTranscriptionStart?.(startOpts),
-          getMeetingMicConstraints().then((constraints) =>
-            openMeetingMic(constraints).catch((err) => {
+          getMeetingMicConstraints().then(({ constraints, usedFallback, fallbackReason }) => {
+            if (usedFallback) micFallback = fallbackReason || "preferred microphone unavailable";
+            return openMeetingMic(constraints, () => {
+              micFallback = micFallback || "preferred microphone unavailable";
+            }).catch((err) => {
+              micFailure = {
+                name: (err as Error)?.name || "Error",
+                message: (err as Error)?.message || String(err),
+              };
               logger.error(
                 "Mic capture failed, continuing with system audio only",
-                { error: (err as Error).message },
+                { error: micFailure.message, name: micFailure.name },
                 "meeting"
               );
               return null;
-            })
-          ),
+            });
+          }),
         ]);
 
         const streamsMs = performance.now() - startTime;
@@ -442,7 +470,9 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
             { error: startResult?.error },
             "meeting"
           );
-          setError(startResult?.error || "Failed to start meeting transcription");
+          const failure = startResult?.error || "Failed to start meeting transcription";
+          setError(failure);
+          setIssue({ kind: "startFailed", detail: failure, fatal: true });
           micResult?.getTracks().forEach((track) => track.stop());
           isRecordingRef.current = false;
           isStartingRef.current = false;
@@ -453,16 +483,50 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         const systemAudioMode = startResult.systemAudioMode || "unsupported";
         setSavesToNote(Boolean(startResult.local));
 
+        const systemAudioError = startResult.systemAudioError;
+        const mic = micFailure as { name: string; message: string } | null;
         if (!micResult && systemAudioMode !== "native") {
-          logger.error("Meeting transcription has no available audio source", {}, "meeting");
-          setError(
-            "No microphone is available and system audio capture is unsupported on this device."
+          logger.error(
+            "Meeting transcription has no available audio source",
+            { systemAudioMode, systemAudioError: systemAudioError?.message, mic: mic?.name },
+            "meeting"
           );
+          const detail = [
+            mic ? `Microphone: ${mic.message}` : "No microphone found",
+            systemAudioError
+              ? `System audio: ${systemAudioError.message}`
+              : "System audio capture is unsupported on this device",
+          ].join(". ");
+          setError(detail);
+          setIssue({
+            kind: "noAudioSource",
+            detail,
+            fatal: true,
+            // A permission problem on either side is the thing to fix first.
+            code: systemAudioError?.code ?? mic?.name ?? null,
+          });
           await window.electronAPI?.meetingTranscriptionStop?.();
           isRecordingRef.current = false;
           isStartingRef.current = false;
           setIsRecording(false);
           return;
+        }
+
+        // Running with one source only: say so, so a missing side is never a surprise.
+        if (systemAudioError) {
+          setError(systemAudioError.message);
+          setIssue({
+            kind: "systemAudioFailed",
+            detail: systemAudioError.message,
+            fatal: false,
+            code: systemAudioError.code,
+          });
+        } else if (!micResult && mic) {
+          setError(mic.message);
+          setIssue({ kind: "micUnavailable", detail: mic.message, fatal: false, code: mic.name });
+        } else if (micFallback) {
+          setError(micFallback);
+          setIssue({ kind: "micFallback", detail: micFallback, fatal: false });
         }
 
         const partialSetters = { mic: setMicPartial, system: setSystemPartial };
@@ -515,6 +579,8 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         const errorCleanup = window.electronAPI?.onMeetingTranscriptionError?.((err) => {
           setError(err);
           logger.error("Meeting transcription stream error", { error: err }, "meeting");
+          const streamIssue = issueFromStreamError(err);
+          if (streamIssue) setIssue(streamIssue);
         });
         if (errorCleanup) ipcCleanupsRef.current.push(errorCleanup);
 
@@ -599,6 +665,12 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
           "meeting"
         );
         setError((err as Error).message);
+        setIssue({
+          kind: "startFailed",
+          detail: (err as Error).message,
+          fatal: true,
+          code: (err as Error).name,
+        });
         isRecordingRef.current = false;
         isStartingRef.current = false;
         setIsRecording(false);
@@ -643,6 +715,7 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
     micPartial,
     systemPartial,
     error,
+    issue,
     savesToNote,
     prepareTranscription,
     startTranscription,
