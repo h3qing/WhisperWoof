@@ -5,8 +5,10 @@ WhisperWoof is a fork of OpenWhispr — see below for inherited changes.
 
 ## [Unreleased]
 
+## [2.8.4] - 2026-12-03 - Recording keeps going when macOS blocks system audio
+
 ### Fixed
-- **Recording no longer dies silently when macOS blocks system audio.** Clicking the mic in a note (or starting a meeting) showed "recording" for half a second and then went back with no message when system audio could not start, for example after reinstalling an unsigned build reset the Screen & System Audio Recording permission. Now the recording keeps going with your microphone, and a message says what is missing and where to allow it in System Settings. If neither the mic nor system audio can start, you get the reason instead of nothing.
+- **Recording no longer dies silently when macOS blocks system audio.** Clicking the mic in a note (or starting a meeting) showed "recording" for half a second and then went back with no message when system audio could not start, for example after reinstalling an unsigned build reset the Screen & System Audio Recording permission. Now the recording keeps going with your microphone, and a message says what is missing and where to allow it in System Settings. If neither the mic nor system audio can start, you get the reason instead of nothing. (#159)
 
 ## [2.8.3] - 2026-12-01 - Meeting notes work again, and your preferred mic falls back when unplugged
 
