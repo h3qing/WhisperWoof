@@ -41,7 +41,9 @@ const WhisperWoofHistory = React.lazy(() => import("../whisperwoof/ui/history/Wh
 const VoiceNotesView = React.lazy(() => import("../whisperwoof/ui/notes/VoiceNotesView"));
 // WhisperWoofSettings moved into SettingsModal as "Voice & Polish" tab
 const WhisperWoofPlugins = React.lazy(() => import("../whisperwoof/ui/plugins/WhisperWoofPlugins"));
-const ClipboardTimeline = React.lazy(() => import("../whisperwoof/ui/smart-clipboard/ClipboardTimeline"));
+const ClipboardTimeline = React.lazy(
+  () => import("../whisperwoof/ui/smart-clipboard/ClipboardTimeline")
+);
 const StorageManager = React.lazy(() => import("../whisperwoof/ui/storage/StorageManager"));
 const CommandBar = React.lazy(() => import("../whisperwoof/ui/command-bar/CommandBar"));
 
@@ -74,8 +76,14 @@ function ControlPanelViews() {
   const [showReferrals, setShowReferrals] = useState(false);
   const [showCommandBar, setShowCommandBar] = useState(false);
   // Where a ⌘K result opens History or Clipboard (the key remounts the view).
-  const [historyFocus, setHistoryFocus] = useState<{ key: number; entry: Entry | null; query: string } | null>(null);
-  const [clipboardSearch, setClipboardSearch] = useState<{ key: number; query: string } | null>(null);
+  const [historyFocus, setHistoryFocus] = useState<{
+    key: number;
+    entry: Entry | null;
+    query: string;
+  } | null>(null);
+  const [clipboardSearch, setClipboardSearch] = useState<{ key: number; query: string } | null>(
+    null
+  );
   const [activeView, setActiveView] = useState<ControlPanelView>("home");
   const [isMeetingMode, setIsMeetingMode] = useState(false);
   const [meetingRecordingRequest, setMeetingRecordingRequest] = useState<{
@@ -94,11 +102,7 @@ function ControlPanelViews() {
   const updateErrorToastShown = useRef<Error | null>(null);
   const { hotkey } = useHotkey();
   const { toast } = useToast();
-  const {
-    useLocalWhisper,
-    localTranscriptionProvider,
-    useReasoningModel,
-  } = useSettings();
+  const { useLocalWhisper, localTranscriptionProvider, useReasoningModel } = useSettings();
   const { isSignedIn, isLoaded: authLoaded, user } = useAuth();
   const vaultGate = useVaultGate();
 
@@ -167,7 +171,6 @@ function ControlPanelViews() {
     }
   }, [updateError, toast, t]);
 
-
   useEffect(() => {
     if (platform === "darwin" || gpuBannerDismissed) return;
     const detect = async () => {
@@ -204,30 +207,33 @@ function ControlPanelViews() {
   }, []);
 
   /** A ⌘K result: open it where it lives. */
-  const openSearchResult = useCallback((to: PaletteNavigation) => {
-    switch (to.kind) {
-      case "open-history":
-        setHistoryFocus({ key: Date.now(), entry: to.entry, query: "" });
-        setActiveView("whisperwoof-history");
-        break;
-      case "open-note":
-        setVoiceNoteFocus(to.name);
-        setActiveView("voice-notes");
-        break;
-      case "open-meeting-note":
-        void openMeetingNote(to.id);
-        break;
-      case "show-all":
-        if (to.view === "history") {
-          setHistoryFocus({ key: Date.now(), entry: null, query: to.query });
+  const openSearchResult = useCallback(
+    (to: PaletteNavigation) => {
+      switch (to.kind) {
+        case "open-history":
+          setHistoryFocus({ key: Date.now(), entry: to.entry, query: "" });
           setActiveView("whisperwoof-history");
-        } else {
-          setClipboardSearch({ key: Date.now(), query: to.query });
-          setActiveView("smart-clipboard");
-        }
-        break;
-    }
-  }, [openMeetingNote]);
+          break;
+        case "open-note":
+          setVoiceNoteFocus(to.name);
+          setActiveView("voice-notes");
+          break;
+        case "open-meeting-note":
+          void openMeetingNote(to.id);
+          break;
+        case "show-all":
+          if (to.view === "history") {
+            setHistoryFocus({ key: Date.now(), entry: null, query: to.query });
+            setActiveView("whisperwoof-history");
+          } else {
+            setClipboardSearch({ key: Date.now(), query: to.query });
+            setActiveView("smart-clipboard");
+          }
+          break;
+      }
+    },
+    [openMeetingNote]
+  );
   useEffect(() => {
     const cleanup = window.electronAPI?.onWhisperwoofNavigateVoiceNote?.((name) => {
       setVoiceNoteFocus(name);
@@ -272,6 +278,20 @@ function ControlPanelViews() {
         title: t("controlPanel.accessibilityMissing.title"),
         description: t("controlPanel.accessibilityMissing.description"),
         duration: 10000,
+      });
+    });
+    return () => cleanup?.();
+  }, [toast, t]);
+
+  useEffect(() => {
+    const cleanup = window.electronAPI?.onMeetingStartFailed?.((data) => {
+      toast({
+        title: t("notes.recordingIssues.titleFailed"),
+        description: t("notes.recordingIssues.startFailed", {
+          detail: data?.detail || "The meeting didn't start.",
+        }),
+        variant: "destructive",
+        duration: 12000,
       });
     });
     return () => cleanup?.();
@@ -411,8 +431,13 @@ function ControlPanelViews() {
         // changing the user's settings. The Chinese output script is resolved
         // here too (UI language and OS locale are renderer signals) so the
         // main process applies the same script live dictation would.
-        const { whisperModel, parakeetModel, preferredLanguage, uiLanguage, localTranscriptionProvider } =
-          getSettings();
+        const {
+          whisperModel,
+          parakeetModel,
+          preferredLanguage,
+          uiLanguage,
+          localTranscriptionProvider,
+        } = getSettings();
         const language = overrides?.language ?? preferredLanguage;
         const result = await window.electronAPI.retryTranscription(id, {
           model: overrides?.model ?? whisperModel,
@@ -441,9 +466,8 @@ function ControlPanelViews() {
                 const agentName = localStorage.getItem("agentName") || null;
                 const reasonedRaw = await ReasoningService.processText(rawText, model, agentName);
                 // Same deliberation guard the live dictation path applies.
-                const { guardPolishedOutput } = await import(
-                  "../whisperwoof/core/polish/polish-output-guard"
-                );
+                const { guardPolishedOutput } =
+                  await import("../whisperwoof/core/polish/polish-output-guard");
                 const reasonedText = guardPolishedOutput(rawText, reasonedRaw ?? "").accepted
                   ? reasonedRaw
                   : rawText;
@@ -570,7 +594,7 @@ function ControlPanelViews() {
     (noteId: number) => {
       void openMeetingNote(noteId);
     },
-    [openMeetingNote],
+    [openMeetingNote]
   );
 
   // The pill's Stop has already stopped the recording (ActiveRecordingPill);
@@ -822,7 +846,13 @@ function ControlPanelViews() {
               </Suspense>
             )}
             {activeView === "memory" && (
-              <Suspense fallback={<div className="flex items-center justify-center h-full"><span className="text-muted-foreground">Loading...</span></div>}>
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center h-full">
+                    <span className="text-muted-foreground">Loading...</span>
+                  </div>
+                }
+              >
                 <MemoryView />
               </Suspense>
             )}
@@ -847,7 +877,13 @@ function ControlPanelViews() {
               </Suspense>
             )}
             {activeView === "whisperwoof-history" && (
-              <Suspense fallback={<div className="flex items-center justify-center h-full"><span className="text-muted-foreground">Loading...</span></div>}>
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center h-full">
+                    <span className="text-muted-foreground">Loading...</span>
+                  </div>
+                }
+              >
                 <WhisperWoofHistory
                   key={historyFocus?.key ?? 0}
                   focusEntry={historyFocus?.entry ?? null}
@@ -856,22 +892,49 @@ function ControlPanelViews() {
               </Suspense>
             )}
             {activeView === "voice-notes" && (
-              <Suspense fallback={<div className="flex items-center justify-center h-full"><span className="text-muted-foreground">Loading...</span></div>}>
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center h-full">
+                    <span className="text-muted-foreground">Loading...</span>
+                  </div>
+                }
+              >
                 <VoiceNotesView focusName={voiceNoteFocus} />
               </Suspense>
             )}
             {activeView === "whisperwoof-plugins" && (
-              <Suspense fallback={<div className="flex items-center justify-center h-full"><span className="text-muted-foreground">Loading...</span></div>}>
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center h-full">
+                    <span className="text-muted-foreground">Loading...</span>
+                  </div>
+                }
+              >
                 <WhisperWoofPlugins />
               </Suspense>
             )}
             {activeView === "smart-clipboard" && (
-              <Suspense fallback={<div className="flex items-center justify-center h-full"><span className="text-muted-foreground">Loading...</span></div>}>
-                <ClipboardTimeline key={clipboardSearch?.key ?? 0} initialQuery={clipboardSearch?.query ?? ""} />
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center h-full">
+                    <span className="text-muted-foreground">Loading...</span>
+                  </div>
+                }
+              >
+                <ClipboardTimeline
+                  key={clipboardSearch?.key ?? 0}
+                  initialQuery={clipboardSearch?.query ?? ""}
+                />
               </Suspense>
             )}
             {activeView === "storage" && (
-              <Suspense fallback={<div className="flex items-center justify-center h-full"><span className="text-muted-foreground">Loading...</span></div>}>
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center h-full">
+                    <span className="text-muted-foreground">Loading...</span>
+                  </div>
+                }
+              >
                 <StorageManager />
               </Suspense>
             )}

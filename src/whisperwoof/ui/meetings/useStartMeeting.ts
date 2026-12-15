@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useToast } from "../../../components/ui/Toast";
 
 /**
@@ -8,6 +9,7 @@ import { useToast } from "../../../components/ui/Toast";
  */
 export function useStartMeeting() {
   const { toast } = useToast();
+  const { t } = useTranslation();
   const [isStarting, setIsStarting] = useState(false);
   const startingRef = useRef(false);
 
@@ -20,19 +22,27 @@ export function useStartMeeting() {
         const result = await window.electronAPI?.startNewMeeting?.(
           title || calendarEventId ? { title, calendarEventId } : undefined
         );
-        if (result && !result.success) {
+        if (!result?.success) {
           toast({
-            title: "The meeting didn't start",
-            description: result.error,
+            title: t("notes.recordingIssues.titleFailed"),
+            description:
+              result?.error ||
+              t("notes.recordingIssues.startFailed", { detail: "The meeting didn't start." }),
             variant: "destructive",
           });
         }
+      } catch (err) {
+        toast({
+          title: t("notes.recordingIssues.titleFailed"),
+          description: err instanceof Error ? err.message : String(err),
+          variant: "destructive",
+        });
       } finally {
         startingRef.current = false;
         setIsStarting(false);
       }
     },
-    [toast]
+    [toast, t]
   );
 
   return { startMeeting, isStarting };

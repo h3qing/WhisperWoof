@@ -8,10 +8,18 @@ WhisperWoof is a fork of OpenWhispr — see below for inherited changes.
 ### Changed
 - **Smart Cleanup now recommends Gemma 4 E4B instead of Qwen3.5 2B.** On real Chinese–English dictations, Qwen3.5 2B sometimes translated English words into Chinese, sometimes changing the meaning, even though the cleanup prompt forbids it. Gemma 4 E4B never did, and it stayed closer to what was said. It's about as quick (about 0.4 s per dictation on Apple Silicon) and uses about the same memory while running, but it's a bigger one-time download: 4.6 GB instead of 1.3 GB. New setups download Gemma, and it's the model marked "Recommended" in Settings. If you already use Qwen3.5 2B, nothing changes until you pick Gemma 4 E4B yourself. Measurements: `eval/real-dictation/RESULTS.md`.
 
-## [2.8.2] - 2026-11-25 - Your preferred mic, or the system default when it's unplugged
+## [2.8.4] - 2026-12-03 - Recording keeps going when macOS blocks system audio
 
 ### Fixed
-- **Dictation works when your picked mic is unplugged.** The mic chosen in Settings is now your *preferred* microphone. When it's plugged in, WhisperWoof records from it (it's found by name too if macOS gives it a new id). When it isn't, WhisperWoof records from the system default instead of failing, and Mando says so once. Plug it back in and the next recording uses it again. Meeting recordings follow the same rule.
+- **Recording no longer dies silently when macOS blocks system audio.** Clicking the mic in a note (or starting a meeting) showed "recording" for half a second and then went back with no message when system audio could not start, for example after reinstalling an unsigned build reset the Screen & System Audio Recording permission. Now the recording keeps going with your microphone, and a message says what is missing and where to allow it in System Settings. If neither the mic nor system audio can start, you get the reason instead of nothing. (#159)
+- **Start failures are shown, not swallowed.** A meeting prompt's Start that can't create a note, expires, or isn't picked up by the window; a second start while a recording is already running; a preferred mic falling back to the system default; a mid-recording connection or system-audio helper failure; and a dictation error in the agent panel (which used to say only "Transcription failed") all show a visible message. (#159)
+
+## [2.8.3] - 2026-12-01 - Meeting notes work again, and your preferred mic falls back when unplugged
+
+### Fixed
+- **Generate Notes works in a packaged install.** Releases since 2.8.0 shipped without the on-device llama-server binary, so clicking Generate Notes after a meeting showed "llama-server binary not found." The download now picks a llama.cpp build that actually has the macOS binary, the release job fails if it is missing, and the error message tells you to use a cloud provider or reinstall. (#158)
+- **Dictation works when your picked mic is unplugged.** The mic chosen in Settings is now your *preferred* microphone. When it's plugged in, WhisperWoof records from it (it's found by name too if macOS gives it a new id). When it isn't, WhisperWoof records from the system default instead of failing, and Mando says so once. Plug it back in and the next recording uses it again. Meeting recordings follow the same rule. (#155)
+- **macOS releases build on the current GitHub runner.** The release workflow used a retired macos-14 image, so a 2.8.2 release never shipped. It now uses macos-latest, the same runner as CI. (#157)
 
 ### Added
 - **Cardputer inbox, off by default.** With Settings > WhisperWoof > Cardputer recordings turned on, WhisperWoof finds the Cardputer Assistant's recordings in `~/CardputerNotes/recordings`, transcribes them on this Mac and writes the transcript next to the audio.

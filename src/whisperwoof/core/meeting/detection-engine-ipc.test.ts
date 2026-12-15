@@ -16,13 +16,22 @@ vi.mock("../../../helpers/debugLogger", () => ({
 
 const MeetingDetectionEngineModule = await import("../../../helpers/meetingDetectionEngine");
 type EngineCtor = new (...args: unknown[]) => {
-  setMeetingModeActive: (active: boolean, payload?: { noteId?: number; noteTitle?: string; trigger?: string }) => void;
+  setMeetingModeActive: (
+    active: boolean,
+    payload?: { noteId?: number; noteTitle?: string; trigger?: string }
+  ) => void;
   startManualMeeting: (options?: { title?: string }) => Promise<boolean>;
   stop: () => void;
   _meetingModeActive: boolean;
-  _meetingState: { isRecording: boolean; noteId: number | null; noteTitle: string | null; trigger: string | null };
+  _meetingState: {
+    isRecording: boolean;
+    noteId: number | null;
+    noteTitle: string | null;
+    trigger: string | null;
+  };
 };
-const Engine = (MeetingDetectionEngineModule.default ?? MeetingDetectionEngineModule) as unknown as EngineCtor;
+const Engine = (MeetingDetectionEngineModule.default ??
+  MeetingDetectionEngineModule) as unknown as EngineCtor;
 
 interface SentMessage {
   channel: string;
@@ -62,10 +71,11 @@ function buildEngine() {
     meetingProcessDetector,
     audioActivityDetector,
     windowManager,
-    databaseManager,
+    databaseManager
   );
 
-  (engine as unknown as { broadcastToWindows: (...args: unknown[]) => void }).broadcastToWindows = vi.fn();
+  (engine as unknown as { broadcastToWindows: (...args: unknown[]) => void }).broadcastToWindows =
+    vi.fn();
 
   return { engine, sent, windowManager, databaseManager, audioActivityDetector };
 }
@@ -148,7 +158,11 @@ describe("meeting-state IPC channel", () => {
   });
 
   it("internal state mirrors what was emitted", () => {
-    env.engine.setMeetingModeActive(true, { noteId: 99, noteTitle: "Sync", trigger: "calendar-join" });
+    env.engine.setMeetingModeActive(true, {
+      noteId: 99,
+      noteTitle: "Sync",
+      trigger: "calendar-join",
+    });
 
     expect(env.engine._meetingModeActive).toBe(true);
     expect(env.engine._meetingState).toEqual({
@@ -237,7 +251,10 @@ describe("a meeting started from the Meetings tab", () => {
     _notificationQueue: unknown[];
     _preMeetingNotifiedIds: Set<string>;
     _meetingModeActive: boolean;
-    startManualMeeting: (options?: { title?: string; calendarEventId?: string }) => Promise<boolean>;
+    startManualMeeting: (options?: {
+      title?: string;
+      calendarEventId?: string;
+    }) => Promise<boolean>;
     handleNotificationResponse: (id: string, action: string) => Promise<void>;
     _showCalendarNotification: (event: { id: string; start_time: string; summary: string }) => void;
     _schedulePreMeetingNotification: () => void;
@@ -279,7 +296,11 @@ describe("a meeting started from the Meetings tab", () => {
     e._meetingModeActive = true;
     const scheduled = vi.spyOn(e, "_schedulePreMeetingNotification").mockImplementation(() => {});
 
-    e._showCalendarNotification({ id: "evt-2", start_time: new Date(Date.now() + 60_000).toISOString(), summary: "1:1" });
+    e._showCalendarNotification({
+      id: "evt-2",
+      start_time: new Date(Date.now() + 60_000).toISOString(),
+      summary: "1:1",
+    });
 
     expect(e._preMeetingNotifiedIds.has("evt-2")).toBe(true);
     expect(scheduled).toHaveBeenCalledTimes(1);
@@ -309,7 +330,13 @@ describe("a meeting prompt's Start while WhisperWoof is locked", () => {
     startAfterUnlock: () => Promise<void>;
     takePendingNavigation: () => { noteId: number; trigger: string } | null;
     startManualMeeting: (options?: { title?: string }) => Promise<boolean>;
-    _showPrompt: (id: string, source: string, key: string, data: unknown, imminentEvent: unknown) => void;
+    _showPrompt: (
+      id: string,
+      source: string,
+      key: string,
+      data: unknown,
+      imminentEvent: unknown
+    ) => void;
     _schedulePreMeetingNotification: () => void;
   }
 
@@ -491,7 +518,9 @@ describe("a meeting prompt's Start while WhisperWoof is locked", () => {
     const unlock = vi.fn(async (): Promise<Unlocked> => "ready");
     const { env, e } = lockedEngine(unlock);
     const show = vi.fn();
-    (env.windowManager as unknown as { showMeetingNotification: typeof show }).showMeetingNotification = show;
+    (
+      env.windowManager as unknown as { showMeetingNotification: typeof show }
+    ).showMeetingNotification = show;
     e.preferences.autoStart = true;
     e.activeDetections.set("audio:sustained", { source: "audio" });
 
@@ -533,7 +562,11 @@ describe("the meeting note the control panel opens", () => {
 
     await e.handleNotificationResponse("det-1", "start");
 
-    expect(e.takePendingNavigation()).toMatchObject({ noteId: 42, folderId: 1, trigger: "calendar-join" });
+    expect(e.takePendingNavigation()).toMatchObject({
+      noteId: 42,
+      folderId: 1,
+      trigger: "calendar-join",
+    });
     expect(e.takePendingNavigation()).toBeNull();
     env.engine.stop();
   });
@@ -560,6 +593,101 @@ describe("the meeting note the control panel opens", () => {
     vi.setSystemTime(1_000_000 + 61_000);
 
     expect(e.takePendingNavigation()).toBeNull();
+    env.engine.stop();
+  });
+});
+
+describe("a meeting prompt Start that cannot begin a recording", () => {
+  interface EngineInternals {
+    activeDetections: Map<string, unknown>;
+    _meetingModeActive: boolean;
+    _pendingNavigation: { payload: unknown; at: number } | null;
+    _pendingPromptStart: { event: unknown; at: number } | null;
+    handleNotificationResponse: (id: string, action: string) => Promise<void>;
+    startAfterUnlock: () => Promise<void>;
+    takePendingNavigation: () => unknown;
+    startManualMeeting: (options?: { title?: string }) => Promise<boolean>;
+    setVaultGate: (gate: {
+      ready: () => boolean;
+      unlock: () => Promise<"ready" | "waiting" | "declined">;
+    }) => void;
+    _schedulePreMeetingNotification: () => void;
+  }
+
+  const failed = (env: ReturnType<typeof buildEngine>) =>
+    env.sent.filter((m) => m.channel === "meeting-start-failed");
+
+  const flush = () => Promise.resolve().then(() => Promise.resolve());
+
+  it("shows a message when the meeting note cannot be created", async () => {
+    const env = buildEngine();
+    const e = env.engine as unknown as EngineInternals;
+    env.databaseManager.getMeetingsFolder.mockReturnValue(null as never);
+    e.activeDetections.set("det-1", { event: { summary: "Standup" } });
+
+    await e.handleNotificationResponse("det-1", "start");
+    await flush();
+
+    expect(failed(env)).toEqual([
+      { channel: "meeting-start-failed", payload: { detail: "Couldn't create the meeting note." } },
+    ]);
+    expect(e._meetingModeActive).toBe(false);
+    env.engine.stop();
+  });
+
+  it("keeps the current meeting going and says so when Start is pressed again", async () => {
+    const env = buildEngine();
+    const e = env.engine as unknown as EngineInternals;
+    expect(await e.startManualMeeting({ title: "Standup" })).toBe(true);
+    e.activeDetections.set("det-2", { event: { summary: "Standup" } });
+    env.sent.length = 0;
+
+    await e.handleNotificationResponse("det-2", "start");
+    await flush();
+
+    expect(e._meetingModeActive).toBe(true);
+    expect(failed(env)).toEqual([
+      { channel: "meeting-start-failed", payload: { detail: "A meeting is already in progress." } },
+    ]);
+    env.engine.stop();
+  });
+
+  it("shows a message when the control panel does not pick up the meeting in time", async () => {
+    const env = buildEngine();
+    const e = env.engine as unknown as EngineInternals;
+    expect(await e.startManualMeeting({ title: "Standup" })).toBe(true);
+    expect(e._meetingModeActive).toBe(true);
+    if (e._pendingNavigation) e._pendingNavigation.at = Date.now() - 61_000;
+    env.sent.length = 0;
+
+    expect(e.takePendingNavigation()).toBeNull();
+    await flush();
+
+    expect(e._meetingModeActive).toBe(false);
+    expect(failed(env)[0]?.payload).toEqual({
+      detail: "The window didn't start recording in time. Open the meeting note and click the mic.",
+    });
+    env.engine.stop();
+  });
+
+  it("shows a message when a locked Start expires before unlock", async () => {
+    const env = buildEngine();
+    const e = env.engine as unknown as EngineInternals;
+    vi.spyOn(e, "_schedulePreMeetingNotification").mockImplementation(() => {});
+    e.setVaultGate({ ready: () => false, unlock: async () => "waiting" });
+    e.activeDetections.set("det-1", { event: { summary: "Standup" } });
+    await e.handleNotificationResponse("det-1", "start");
+    expect(e._pendingPromptStart).toBeTruthy();
+    if (e._pendingPromptStart) e._pendingPromptStart.at = Date.now() - 6 * 60 * 1000;
+    env.sent.length = 0;
+
+    await e.startAfterUnlock();
+    await flush();
+
+    expect(env.databaseManager.saveNote).not.toHaveBeenCalled();
+    expect(failed(env)[0]?.payload).toEqual({
+      detail: "The meeting prompt expired before WhisperWoof was unlocked.",
+    });
     env.engine.stop();
   });
 });

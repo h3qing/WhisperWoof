@@ -89,7 +89,11 @@ class MeetingDetectionEngine {
       this.audioActivityDetector.setMeetingAppRunning(this._runningMeetingProcesses.size > 0);
       debugLogger.info(
         "Meeting app running",
-        { processKey: data.processKey, appName: data.appName, total: this._runningMeetingProcesses.size },
+        {
+          processKey: data.processKey,
+          appName: data.appName,
+          total: this._runningMeetingProcesses.size,
+        },
         "meeting"
       );
     });
@@ -191,7 +195,11 @@ class MeetingDetectionEngine {
       body = "It sounds like you're in a meeting. Want to take notes?";
     }
 
-    debugLogger.info("Showing notification", { detectionId, title, autoStart: this.preferences.autoStart }, "meeting");
+    debugLogger.info(
+      "Showing notification",
+      { detectionId, title, autoStart: this.preferences.autoStart },
+      "meeting"
+    );
 
     let event;
     if (imminentEvent) {
@@ -252,6 +260,23 @@ class MeetingDetectionEngine {
     }
   }
 
+  // Opens the control panel and shows why a prompt's Start (or a late pickup)
+  // did not begin a recording. Previously these paths only logged.
+  _notifyStartFailed(detail, { keepMeeting = false } = {}) {
+    if (!keepMeeting) this._setMeetingMode(false);
+    const payload = { detail: String(detail || "The meeting didn't start.") };
+    const send = () => {
+      if (typeof this.windowManager?.sendToControlPanel === "function") {
+        this.windowManager.sendToControlPanel("meeting-start-failed", payload);
+      }
+    };
+    if (typeof this.windowManager?.createControlPanelWindow === "function") {
+      void Promise.resolve(this.windowManager.createControlPanelWindow()).then(send, send);
+    } else {
+      send();
+    }
+  }
+
   async handleNotificationResponse(detectionId, action) {
     debugLogger.info("Notification response", { detectionId, action }, "meeting");
     try {
@@ -260,6 +285,7 @@ class MeetingDetectionEngine {
       if (action === "start" && detection && this._meetingModeActive) {
         debugLogger.info("Ignoring Start: a meeting is already open", { detectionId }, "meeting");
         this.activeDetections.delete(detectionId);
+        this._notifyStartFailed("A meeting is already in progress.", { keepMeeting: true });
       } else if (action === "start" && detection) {
         // Flip the suppression flag synchronously so any concurrent
         // _handleDetection call sees we're already in a meeting and bails,
@@ -274,8 +300,12 @@ class MeetingDetectionEngine {
         const unlocked = this._vaultGate ? await this._vaultGate.unlock() : "ready";
         if (unlocked === "ready") {
           // A start that failed isn't asked again at once either.
-          if (await this._startFromPrompt(detection.event)) this.audioActivityDetector.resetPrompt();
-          else this._dismiss();
+          if (await this._startFromPrompt(detection.event))
+            this.audioActivityDetector.resetPrompt();
+          else {
+            this._dismiss();
+            this._notifyStartFailed("Couldn't create the meeting note.");
+          }
         } else {
           this._meetingModeActive = false;
           // Not asked again for a while; at the lock screen, the meeting starts
@@ -294,6 +324,9 @@ class MeetingDetectionEngine {
       }
     } catch (error) {
       this._setMeetingMode(false);
+      if (action === "start") {
+        this._notifyStartFailed(error?.message || "The meeting didn't start.");
+      }
       debugLogger.error(
         "Error handling notification response",
         { error: error?.message, detectionId, action },
@@ -351,17 +384,26 @@ class MeetingDetectionEngine {
     if (!pending) return;
     if (this._meetingModeActive) {
       debugLogger.info("Pending Start dropped: a meeting is already open", {}, "meeting");
+      this._notifyStartFailed("A meeting is already in progress.", { keepMeeting: true });
       return;
     }
     if (Date.now() - pending.at > START_AFTER_UNLOCK_MS) {
       debugLogger.info("Pending Start expired", {}, "meeting");
+      this._notifyStartFailed("The meeting prompt expired before WhisperWoof was unlocked.");
       return;
     }
     try {
-      await this._startFromPrompt(pending.event);
+      if (!(await this._startFromPrompt(pending.event))) {
+        this._notifyStartFailed("Couldn't create the meeting note.");
+      }
     } catch (error) {
       this._setMeetingMode(false);
-      debugLogger.error("Starting meeting after unlock failed", { error: error?.message }, "meeting");
+      this._notifyStartFailed(error?.message || "The meeting didn't start.");
+      debugLogger.error(
+        "Starting meeting after unlock failed",
+        { error: error?.message },
+        "meeting"
+      );
     }
   }
 
@@ -376,7 +418,13 @@ class MeetingDetectionEngine {
   takePendingNavigation() {
     const pending = this._pendingNavigation;
     this._pendingNavigation = null;
-    if (!pending || Date.now() - pending.at > NAVIGATION_PICKUP_MS) return null;
+    if (!pending) return null;
+    if (Date.now() - pending.at > NAVIGATION_PICKUP_MS) {
+      this._notifyStartFailed(
+        "The window didn't start recording in time. Open the meeting note and click the mic."
+      );
+      return null;
+    }
     return pending.payload;
   }
 
@@ -584,11 +632,15 @@ class MeetingDetectionEngine {
     const leadTimeMs = startMs - PRE_MEETING_LEAD_MS;
     const delay = Math.max(0, leadTimeMs - now);
 
-    debugLogger.info("Scheduling pre-meeting notification", {
-      event: next.summary,
-      startTime: next.start_time,
-      delayMs: delay,
-    }, "meeting");
+    debugLogger.info(
+      "Scheduling pre-meeting notification",
+      {
+        event: next.summary,
+        startTime: next.start_time,
+        delayMs: delay,
+      },
+      "meeting"
+    );
 
     this._preMeetingTimer = setTimeout(() => {
       this._preMeetingTimer = null;
@@ -602,10 +654,14 @@ class MeetingDetectionEngine {
    */
   _showCalendarNotification(event) {
     if (this._meetingModeActive || this._userRecording) {
-      debugLogger.info("Suppressing calendar notification — busy", {
-        meetingMode: this._meetingModeActive,
-        recording: this._userRecording,
-      }, "meeting");
+      debugLogger.info(
+        "Suppressing calendar notification — busy",
+        {
+          meetingMode: this._meetingModeActive,
+          recording: this._userRecording,
+        },
+        "meeting"
+      );
       // Settled for this event: rescheduling it would fire again at once, in a loop.
       this._preMeetingNotifiedIds.add(event.id);
       this._schedulePreMeetingNotification();
@@ -619,9 +675,10 @@ class MeetingDetectionEngine {
     const minutesUntil = Math.round((startMs - now) / 60_000);
 
     const title = event.summary || "Upcoming Meeting";
-    const body = minutesUntil > 0
-      ? `Starting in ${minutesUntil} minute${minutesUntil !== 1 ? "s" : ""}. Want to take notes?`
-      : "Your meeting is starting. Want to take notes?";
+    const body =
+      minutesUntil > 0
+        ? `Starting in ${minutesUntil} minute${minutesUntil !== 1 ? "s" : ""}. Want to take notes?`
+        : "Your meeting is starting. Want to take notes?";
 
     const detectionId = `calendar:${event.id}`;
 
@@ -633,11 +690,15 @@ class MeetingDetectionEngine {
       event,
     });
 
-    debugLogger.info("Showing calendar notification", {
-      detectionId,
-      title,
-      minutesUntil,
-    }, "meeting");
+    debugLogger.info(
+      "Showing calendar notification",
+      {
+        detectionId,
+        title,
+        minutesUntil,
+      },
+      "meeting"
+    );
 
     // Auto-start if preference is set
     if (this._canAutoStart()) {

@@ -4,7 +4,10 @@
  * the user to unlock. Real SQLCipher database, real files, the real unlock
  * steps (vault-lifecycle).
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+// Same allowance as vault-damaged-fs: SQLCipher work on a cold CI runner can exceed the default 5s.
+vi.setConfig({ testTimeout: 30_000 });
 import crypto from "crypto";
 import fs from "fs";
 import os from "os";

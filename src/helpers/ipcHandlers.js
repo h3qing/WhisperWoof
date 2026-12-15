@@ -4939,12 +4939,14 @@ class IPCHandlers {
         if (local) {
           await disconnectMeetingStreaming(); // cloud sessions warmed before the model was here
           await startLocalMeeting(event, options);
-          if (systemAudioMode === "native") {
-            await startNativeMeetingSystemAudio(event, LOCAL_MEETING_SAMPLE_RATE);
-          }
+          const system = await startSystemAudioOrDegrade(
+            event,
+            systemAudioMode,
+            LOCAL_MEETING_SAMPLE_RATE
+          );
           return {
             success: true,
-            systemAudioMode,
+            ...system,
             local: true,
             sampleRate: LOCAL_MEETING_SAMPLE_RATE,
           };
@@ -4964,9 +4966,8 @@ class IPCHandlers {
           attachMeetingStreamingHandlers(this._meetingMicStreaming, win, "mic");
           if (systemAudioMode === "native") {
             attachMeetingStreamingHandlers(this._meetingSystemStreaming, win, "system");
-            await startNativeMeetingSystemAudio(event);
           }
-          return { success: true, systemAudioMode };
+          return { success: true, ...(await startSystemAudioOrDegrade(event, systemAudioMode)) };
         }
 
         if (options.provider !== "openai-realtime") {
@@ -4974,10 +4975,7 @@ class IPCHandlers {
         }
 
         await connectRealtimeStreaming(event, options);
-        if (systemAudioMode === "native") {
-          await startNativeMeetingSystemAudio(event);
-        }
-        return { success: true, systemAudioMode };
+        return { success: true, ...(await startSystemAudioOrDegrade(event, systemAudioMode)) };
       } catch (error) {
         releaseMeetingOwner();
         await rollbackMeetingTranscriptionStart();
@@ -5060,6 +5058,29 @@ class IPCHandlers {
           }
         },
       });
+    };
+
+    // System audio is the other side of a meeting, but the mic alone is still a
+    // recording. When the tap can't start (Screen & System Audio Recording not
+    // allowed to this build, a helper that exits, a 3 s timeout), the meeting
+    // goes on with the mic and says why, instead of failing the whole start
+    // with nothing on screen.
+    const startSystemAudioOrDegrade = async (event, systemAudioMode, sampleRate) => {
+      if (systemAudioMode !== "native") return { systemAudioMode };
+      try {
+        await startNativeMeetingSystemAudio(event, sampleRate);
+        return { systemAudioMode };
+      } catch (error) {
+        debugLogger.error("Meeting system audio could not start, continuing with the mic", {
+          error: error.message,
+          code: error.code,
+        });
+        if (this.audioTapManager) await this.audioTapManager.stop().catch(() => {});
+        return {
+          systemAudioMode: "unavailable",
+          systemAudioError: { message: error.message, code: error.code ?? null },
+        };
+      }
     };
 
     ipcMain.on("meeting-transcription-send", (_event, audioBuffer, source) => {

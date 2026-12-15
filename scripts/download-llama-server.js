@@ -5,6 +5,7 @@ const {
   downloadFile,
   extractArchive,
   fetchLatestRelease,
+  fetchLatestReleaseWithAsset,
   findBinaryInDir,
   parseArgs,
   setExecutable,
@@ -57,7 +58,13 @@ async function getRelease() {
   if (VERSION_OVERRIDE) {
     cachedRelease = await fetchLatestRelease(LLAMA_CPP_REPO, { tagPrefix: VERSION_OVERRIDE });
   } else {
-    cachedRelease = await fetchLatestRelease(LLAMA_CPP_REPO);
+    // Not /releases/latest: llama.cpp flags every build as a prerelease, so
+    // "latest" is a stale non-build release with no binaries. Take the newest
+    // build that has an asset for every platform we ship.
+    cachedRelease = await fetchLatestReleaseWithAsset(
+      LLAMA_CPP_REPO,
+      /^llama-.*-bin-macos-arm64\.tar\.gz$/
+    );
   }
   return cachedRelease;
 }
@@ -240,4 +247,9 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

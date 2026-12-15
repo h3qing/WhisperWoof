@@ -426,14 +426,49 @@ describe("a meeting transcribed on this Mac, through the IPC handlers", () => {
     expect(tap.stop).toHaveBeenCalled();
   });
 
-  it("stops the model again when system audio can't start, so the next meeting can", async () => {
-    handlers.audioTapManager = fakeTap({ fails: true });
+  it("keeps recording the mic when system audio can't start, and says why", async () => {
+    const tap = fakeTap({ fails: true });
+    handlers.audioTapManager = tap;
     const started = await ipc.get("meeting-transcription-start")!(event, { noteId: 7 });
-    expect(started).toMatchObject({ success: false, error: "System audio permission denied" });
-    expect(local.session.isActive).toBe(false);
-    expect(local.server.stop).toHaveBeenCalled();
+    // A blocked Screen & System Audio Recording permission used to fail the
+    // whole start: the note's mic button flashed "recording" and went back.
+    expect(started).toMatchObject({
+      success: true,
+      local: true,
+      systemAudioMode: "unavailable",
+      systemAudioError: { message: "System audio permission denied" },
+    });
+    expect(local.session.isActive).toBe(true);
+    expect(tap.stop).toHaveBeenCalled();
 
+    speak();
+    expect(await ipc.get("meeting-transcription-stop")!()).toMatchObject({ transcript: "line 1." });
+    expect(local.session.isActive).toBe(false);
+  });
+
+  it("carries the system audio helper's error code to the window", async () => {
+    const tap = fakeTap();
+    tap.start.mockRejectedValueOnce(
+      Object.assign(new Error("Screen & System Audio Recording is not allowed"), {
+        code: "permission_denied",
+      })
+    );
+    handlers.audioTapManager = tap;
+    const started: any = await ipc.get("meeting-transcription-start")!(event, { noteId: 7 });
+    expect(started.systemAudioError).toEqual({
+      message: "Screen & System Audio Recording is not allowed",
+      code: "permission_denied",
+    });
+    await ipc.get("meeting-transcription-stop")!();
+  });
+
+  it("still fails the start for a reason that isn't system audio, and frees the model", async () => {
+    local.server.start.mockRejectedValueOnce(new Error("model failed to load"));
     handlers.audioTapManager = fakeTap();
+    const started = await ipc.get("meeting-transcription-start")!(event, { noteId: 7 });
+    expect(started).toMatchObject({ success: false, error: "model failed to load" });
+    expect(local.session.isActive).toBe(false);
+
     const next = await ipc.get("meeting-transcription-start")!(event, { noteId: 8 });
     expect(next).toMatchObject({ success: true, local: true });
     await ipc.get("meeting-transcription-stop")!();
