@@ -1,6 +1,8 @@
 name: WhisperWoof CI
 
 on:
+  # The release job waits for the same checks, on the caller's commit.
+  workflow_call:
   push:
     branches: [main]
     paths-ignore:
@@ -66,14 +68,13 @@ jobs:
       - name: Typecheck
         run: cd src && npx tsc --noEmit
 
-  # macOS build — only on main pushes, not PRs (saves CI minutes)
   build-mac:
     name: Build macOS (arm64)
     runs-on: macos-latest
     # Build gate runs on PRs only. On main, the Release workflow builds (and
     # publishes) on a VERSION bump, so this avoids a duplicate macOS build there.
     if: github.event_name == 'pull_request'
-    needs: [test]
+    needs: [test, lint]
     # Authenticate the binary-download scripts (whisper.cpp, sherpa-onnx, llama-server)
     # against the GitHub API — unauthenticated CI requests hit the 60/hr limit → HTTP 403.
     env:
@@ -96,6 +97,9 @@ jobs:
       - name: Download whisper-cpp
         run: npm run download:whisper-cpp
 
+      - name: Download llama-server
+        run: npm run download:llama-server
+
       - name: Build renderer
         run: cd src && npx vite build
 
@@ -105,6 +109,12 @@ jobs:
         run: npx electron-builder --mac --arm64 --config.mac.identity=null --config.extraMetadata.whisperwoofUpdateMode=off --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Smoke test packaged macOS ZIP
+        run: node scripts/smoke-macos-zip.js dist/*-arm64-mac.zip
+        env:
+          # PR builds do not download Parakeet. Release builds do.
+          ALLOW_MISSING_SHERPA: "1"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

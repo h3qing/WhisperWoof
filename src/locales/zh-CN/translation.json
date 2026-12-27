@@ -337,6 +337,14 @@
   },
   "hooks": {
     "audioRecording": {
+      "pasteFailed": "粘贴失败，请定位光标后重试",
+      "copyFailed": "复制失败",
+      "saveFailed": "笔记保存失败",
+      "retry": "重试粘贴",
+      "copy": "复制",
+      "copied": "已复制",
+      "pasted": "已粘贴",
+      "autoPasteDisabled": "已转写，自动粘贴已关闭",
       "errorTitles": {
         "sessionExpired": "会话已过期",
         "offline": "你已离线",
@@ -1608,6 +1616,8 @@
       "daysAgo": "{{count}} 天前"
     },
     "editor": {
+      "saveFailed": "笔记未能保存，请在退出 WhisperWoof 前重试。",
+      "quitWithoutSaving": "不保存并退出",
       "untitled": "无标题",
       "noteTitle": "笔记标题",
       "stop": "停止",

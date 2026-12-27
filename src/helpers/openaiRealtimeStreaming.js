@@ -14,6 +14,9 @@ class OpenAIRealtimeStreaming {
     // When the session went live: OpenAI ends sessions ~30 minutes after that.
     this.connectedAt = null;
     this.completedSegments = [];
+    this.disconnectPromise = null;
+    this.commitFailed = false;
+    this.pendingTurns = new Map();
     this.currentPartial = "";
     this.onPartialTranscript = null;
     this.onFinalTranscript = null;
@@ -31,7 +34,7 @@ class OpenAIRealtimeStreaming {
   }
 
   getFullTranscript() {
-    return this.completedSegments.join(" ");
+    return this.completedSegments.map((segment) => segment.text).join(" ");
   }
 
   async connect(options = {}) {
@@ -47,6 +50,9 @@ class OpenAIRealtimeStreaming {
     this.model = model || "gpt-4o-mini-transcribe";
     this.preconfigured = !!preconfigured;
     this.completedSegments = [];
+    this.disconnectPromise = null;
+    this.commitFailed = false;
+    this.pendingTurns = new Map();
     this.currentPartial = "";
     this.audioBytesSent = 0;
     this.coldStartBuffer = [];
@@ -185,16 +191,18 @@ class OpenAIRealtimeStreaming {
 
         case "conversation.item.input_audio_transcription.completed": {
           const transcript = (event.transcript || "").trim();
+          const speechTimestamp =
+            this.pendingTurns.get(event.item_id) ?? this.speechStartedAt ?? Date.now();
+          if (!this.pendingTurns.delete(event.item_id)) this.speechStartedAt = null;
           if (transcript) {
-            this.completedSegments.push(transcript);
+            this.completedSegments.push({ text: transcript, timestamp: speechTimestamp });
           }
           this.currentPartial = "";
           const fullText = this.getFullTranscript();
-          const speechTimestamp = this.speechStartedAt || Date.now();
-          this.speechStartedAt = null;
-          this.onFinalTranscript?.(fullText, speechTimestamp);
+          // An empty final still acknowledges a commit. Never repeat the previous line.
+          this.onFinalTranscript?.(fullText, speechTimestamp, transcript, event.item_id);
           debugLogger.debug("OpenAI Realtime turn completed", {
-            turnText: transcript.slice(0, 100),
+            turnLength: transcript.length,
             totalLength: fullText.length,
             segments: this.completedSegments.length,
           });
@@ -204,8 +212,19 @@ class OpenAIRealtimeStreaming {
         case "input_audio_buffer.speech_started":
           this.speechStartedAt = Date.now();
           break;
-        case "input_audio_buffer.speech_stopped":
         case "input_audio_buffer.committed":
+          // Server VAD may have committed earlier turns whose transcripts are
+          // still in flight when we commit the final buffer on disconnect.
+          if (event.item_id) {
+            this.pendingTurns.set(event.item_id, this.speechStartedAt ?? Date.now());
+            this.speechStartedAt = null;
+          }
+          break;
+
+        case "conversation.item.input_audio_transcription.failed":
+          this.pendingTurns.delete(event.item_id);
+          this.commitFailed = true;
+          this.onError?.(new Error("A transcription segment failed."));
           break;
 
         case "error": {
@@ -225,7 +244,7 @@ class OpenAIRealtimeStreaming {
               message: errMsg,
             });
           }
-          this.onError?.(new Error(errMsg));
+          this.onError?.(Object.assign(new Error(errMsg), { code: errCode }));
           break;
         }
 
@@ -272,7 +291,14 @@ class OpenAIRealtimeStreaming {
     return true;
   }
 
-  async disconnect() {
+  // A meeting can stop while rotation is still committing the previous stream.
+  // Both callers must wait for the same final words, without a second commit.
+  disconnect() {
+    this.disconnectPromise ??= this._disconnect();
+    return this.disconnectPromise;
+  }
+
+  async _disconnect() {
     debugLogger.debug("OpenAI Realtime disconnect", {
       audioBytesSent: this.audioBytesSent,
       segments: this.completedSegments.length,
@@ -280,6 +306,9 @@ class OpenAIRealtimeStreaming {
       readyState: this.ws?.readyState,
     });
 
+    if (this.audioBytesSent > 0 && this.ws?.readyState !== WebSocket.OPEN) {
+      this.commitFailed = true;
+    }
     if (!this.ws) return { text: this.getFullTranscript() };
 
     this.isDisconnecting = true;
@@ -299,7 +328,8 @@ class OpenAIRealtimeStreaming {
         await new Promise((resolve) => {
           const tid = setTimeout(() => {
             debugLogger.debug("OpenAI Realtime commit timeout, using accumulated text");
-            resolve();
+            this.commitFailed = true;
+            done();
           }, DISCONNECT_TIMEOUT_MS);
 
           const done = () => {
@@ -309,17 +339,25 @@ class OpenAIRealtimeStreaming {
             resolve();
           };
 
-          this.onFinalTranscript = (text) => {
-            prevOnFinal?.(text);
-            done();
+          const earlierTurns = new Set(this.pendingTurns.keys());
+          let acknowledged = false;
+          this.onFinalTranscript = (text, timestamp, turn, itemId) => {
+            try {
+              prevOnFinal?.(text, timestamp, turn, itemId);
+            } finally {
+              if (!earlierTurns.has(itemId)) acknowledged = true;
+              if (acknowledged && this.pendingTurns.size === 0) done();
+            }
           };
 
           this.onError = (err) => {
             if (
+              err?.code === "input_audio_buffer_commit_empty" ||
               err?.message?.includes("buffer too small") ||
               err?.message?.includes("commit_empty")
             ) {
-              done();
+              acknowledged = true;
+              if (this.pendingTurns.size === 0) done();
             } else {
               prevOnError?.(err);
             }
@@ -328,6 +366,7 @@ class OpenAIRealtimeStreaming {
           try {
             this.ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
           } catch {
+            this.commitFailed = true;
             done();
           }
         });

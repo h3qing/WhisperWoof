@@ -14,7 +14,13 @@ export async function copyTextFromOverlay(
   rendererWrite: (text: string) => Promise<void>
 ): Promise<void> {
   if (bridge?.writeClipboard) {
-    await bridge.writeClipboard(text);
+    const result = await bridge.writeClipboard(text);
+    if (
+      result === false ||
+      (result && typeof result === "object" && "success" in result && result.success === false)
+    ) {
+      throw new Error("Clipboard write failed");
+    }
     return;
   }
   await rendererWrite(text);

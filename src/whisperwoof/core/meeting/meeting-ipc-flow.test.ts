@@ -115,17 +115,144 @@ describe("a meeting through the IPC handlers", () => {
     handlers._stopMeetingSessionRotation();
   });
 
-  async function startMeeting() {
+  async function startMeeting(noteId?: number) {
     const result = await ipc.get("meeting-transcription-start")!(event, {
       provider: "openai-realtime",
       mode: "byok",
       model: "gpt-4o-mini-transcribe",
+      noteId,
     });
     expect(result).toMatchObject({ success: true });
     return sockets.at(-1)!;
   }
 
   const speak = () => ipc.get("meeting-transcription-send")!(event, new Uint8Array(4800), "mic");
+
+  function noteAndAudio() {
+    const updateNote = vi.fn((id: number, _updates: { transcript: string }) => ({
+      success: true,
+      note: { id } as { id: number } | undefined,
+    }));
+    handlers.databaseManager = { updateNote };
+    handlers.broadcastToWindows = vi.fn();
+    handlers._meetingAudioBuffer.stop = function () {
+      this.isActive = false;
+      return { dir: "/tmp/meeting-audio-2", files: ["/tmp/meeting-audio-2/mic-0000.wav"] };
+    };
+    const cleanupFiles = vi.fn();
+    handlers._meetingAudioBuffer.cleanupFiles = cleanupFiles;
+    return { updateNote, cleanupFiles };
+  }
+
+  it("saves the disconnect-only sentence before deleting audio, once, without rewriting content", async () => {
+    const { updateNote, cleanupFiles } = noteAndAudio();
+    await startMeeting(7);
+    speak();
+    const [result, other]: any[] = await Promise.all([
+      ipc.get("meeting-transcription-stop")!(),
+      ipc.get("meeting-transcription-stop")!(),
+    ]);
+    expect(other).toBe(result);
+    expect(result.success).toBe(true);
+    expect(result.segments).toEqual([
+      { source: "mic", text: COMMIT_TRANSCRIPT, timestamp: expect.any(Number) },
+    ]);
+    expect(updateNote).toHaveBeenCalledTimes(1);
+    expect(updateNote).toHaveBeenCalledWith(7, { transcript: expect.any(String) });
+    expect(JSON.parse(updateNote.mock.calls[0][1].transcript)).toEqual(result.segments);
+    expect(handlers.broadcastToWindows).toHaveBeenCalledWith("note-updated", { id: 7 });
+    expect(cleanupFiles).toHaveBeenCalledTimes(1);
+    expect(updateNote.mock.invocationCallOrder[0]).toBeLessThan(
+      cleanupFiles.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("saves finals from both tracks in speech order, even when they finish out of order", async () => {
+    const { updateNote } = noteAndAudio();
+    handlers.audioTapManager = {
+      isSupported: () => true,
+      start: async () => {},
+      stop: async () => {},
+    };
+    const system = await startMeeting(9);
+    const mic = sockets[0];
+    speak();
+    ipc.get("meeting-transcription-send")!(event, new Uint8Array(4800), "system");
+    handlers._meetingSystemStreaming.speechStartedAt = 10;
+    handlers._meetingMicStreaming.speechStartedAt = 20;
+    mic.transcribes("second");
+    system.transcribes("first");
+    system.commitTranscript = "";
+    mic.commitTranscript = "last";
+    const result: any = await ipc.get("meeting-transcription-stop")!();
+    expect(result.transcript).toBe("first second last");
+    expect(JSON.parse(updateNote.mock.calls[0][1].transcript)).toEqual([
+      { text: "first", timestamp: 10, source: "system" },
+      { text: "second", timestamp: 20, source: "mic" },
+      { text: "last", timestamp: expect.any(Number), source: "mic" },
+    ]);
+    expect(finals()).toEqual(["second", "first", "last"]);
+  });
+
+  it.each(["missing note", "failed write"])(
+    "keeps audio and returns the complete text on %s",
+    async (failure) => {
+      const { updateNote, cleanupFiles } = noteAndAudio();
+      updateNote.mockImplementationOnce(() => {
+        if (failure === "failed write") throw new Error("disk full");
+        return { success: true, note: undefined };
+      });
+      const socket = await startMeeting(7);
+      speak();
+      socket.transcribes("before");
+      const stopped = await ipc.get("meeting-transcription-stop")!();
+      expect(stopped).toMatchObject({
+        success: false,
+        error: expect.stringContaining("couldn't be saved"),
+        transcript: "before " + COMMIT_TRANSCRIPT,
+        audioBufferDir: "/tmp/meeting-audio-2",
+      });
+      expect(cleanupFiles).not.toHaveBeenCalled();
+      expect(handlers.broadcastToWindows).not.toHaveBeenCalled();
+    }
+  );
+
+  it("finishes the original note when its window closes, even if no renderer is left", async () => {
+    const { updateNote, cleanupFiles } = noteAndAudio();
+    await startMeeting(7);
+    speak();
+    sender.emit("destroyed");
+    await vi.waitFor(() => expect(updateNote).toHaveBeenCalledTimes(1));
+    expect(updateNote.mock.calls[0][0]).toBe(7);
+    expect(JSON.parse(updateNote.mock.calls[0][1].transcript)[0].text).toBe(COMMIT_TRANSCRIPT);
+    expect(cleanupFiles).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite an earlier transcript when no one spoke", async () => {
+    const { updateNote } = noteAndAudio();
+    await startMeeting(7);
+    await ipc.get("meeting-transcription-stop")!();
+    expect(updateNote).not.toHaveBeenCalled();
+  });
+
+  it("keeps audio and saves available text if the last commit never arrives", async () => {
+    const { updateNote, cleanupFiles } = noteAndAudio();
+    const socket = await startMeeting(7);
+    speak();
+    socket.transcribes("available");
+    socket.onCommit = "drop";
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const stopping = ipc.get("meeting-transcription-stop")!();
+      await flush();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await stopping).toMatchObject({ success: false, transcript: "available" });
+      expect(updateNote.mock.calls[0][0]).toBe(7);
+      expect(cleanupFiles).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("stop returns the whole meeting's text after a rotation, and every line reached the window once", async () => {
     const first = await startMeeting();
@@ -193,7 +320,7 @@ describe("a meeting through the IPC handlers", () => {
     expect(handlers._meetingMicStreaming).toBeNull();
   });
 
-  it("keeps the meeting's audio when its window closes, since nothing saves the transcript then", async () => {
+  it("keeps the meeting's audio when its window closes and it has no target note", async () => {
     handlers._meetingAudioBuffer.stop = function () {
       this.isActive = false;
       return { dir: "/tmp/meeting-audio-2", files: ["/tmp/meeting-audio-2/mic-0000.wav"] };

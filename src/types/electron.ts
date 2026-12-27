@@ -389,12 +389,12 @@ declare global {
   interface Window {
     electronAPI: {
       // Basic window operations
-      pasteText: (text: string, options?: { fromStreaming?: boolean }) => Promise<void>;
+      pasteText: (text: string, options?: { fromStreaming?: boolean; restoreClipboard?: boolean; dictation?: boolean; retry?: boolean }) => Promise<void>;
       hideWindow: () => Promise<void>;
       showDictationPanel: () => Promise<void>;
       onToggleDictation: (callback: () => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
-      onStopDictation?: (callback: () => void) => () => void;
+      onStopDictation?: (callback: (hotkeyUsed?: string | null, sentAt?: number) => void) => () => void;
       onDictationRoute?: (callback: (hotkeyUsed: string) => void) => () => void;
       whisperwoofOpenVoiceNote?: (
         name: string | null
@@ -452,6 +452,8 @@ declare global {
       getDictionary: () => Promise<string[]>;
       setDictionary: (words: string[]) => Promise<{ success: boolean }>;
       onDictionaryUpdated?: (callback: (words: string[]) => void) => () => void;
+      onFlushNoteDrafts?: (callback: () => Promise<boolean>) => void;
+      syncDataRetention?: (enabled: boolean, initial?: boolean) => void;
       setAutoLearnEnabled?: (enabled: boolean) => void;
       onCorrectionsLearned?: (callback: (words: string[]) => void) => () => void;
       onMemorySwapOffer?: (callback: (offer: { from: string; to: string }) => void) => () => void;
@@ -1283,7 +1285,7 @@ declare global {
       meetingTranscriptionStop?: () => Promise<{
         success: boolean;
         transcript?: string;
-        /** A local meeting's every line, the last clip's too. */
+        /** All final lines including those received during disconnect. */
         segments?: Array<{ text: string; source: "mic" | "system"; timestamp: number }>;
         error?: string;
         audioBufferDir?: string;

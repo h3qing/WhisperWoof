@@ -17,12 +17,12 @@
  *   micAcquired   getUserMedia resolved — OS mic driver is streaming samples
  *   micOpen       audio pipeline connected, ready to receive speech
  *   micStop       recording stopped (Fn release / VAD end / manual stop)
- *   sttStart      audio blob handed to the STT backend
+ *   sttStart      stop requested (includes final audio flush and any fallback)
  *   sttEnd        raw transcript string returned
  *   polishStart   polished-text LLM call started (optional — skipped if polish disabled)
  *   polishEnd     polished-text LLM call returned
  *   pasteStart    route+paste operation started (paste-at-cursor, save-markdown, route-to-project, etc)
- *   pasteEnd      destination app or storage acknowledged the text
+ *   pasteEnd      paste command finished or storage acknowledged the text
  */
 export type PipelineStage =
   | "hotkey"
@@ -47,7 +47,7 @@ export interface PipelineTimings {
   readonly capturedAt: number;
   /** `micOpen` → `micStop`. How long the user spoke. */
   readonly speakingMs: number | null;
-  /** `sttStart` → `sttEnd`. Raw STT roundtrip. */
+  /** `sttStart` → `sttEnd`. Time to final raw text after stop, including retries. */
   readonly sttMs: number | null;
   /** `polishStart` → `polishEnd`. LLM polish roundtrip. `null` when polish is disabled. */
   readonly polishMs: number | null;
@@ -55,8 +55,8 @@ export interface PipelineTimings {
   readonly pasteMs: number | null;
   /**
    * `micStop` → `pasteEnd`. The user-perceived latency — time from
-   * when they stopped talking to when the text appeared. This is the
-   * number we gate on (<500ms budget).
+   * the stop signal until the paste command finishes. This is the
+   * number we gate on (≤500ms budget).
    */
   readonly perceivedMs: number | null;
   /** `hotkey` → `pasteEnd`. End-to-end including the user's speaking time. */

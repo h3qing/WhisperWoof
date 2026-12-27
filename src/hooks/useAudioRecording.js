@@ -5,11 +5,13 @@ import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
 import { getSettings } from "../stores/settingsStore";
 import { getRecordingErrorTitle } from "../utils/recordingErrors";
-import { LatencyTracker } from "../whisperwoof/core/latency/latency-tracker";
+import { LatencyTracker, markRecognition } from "../whisperwoof/core/latency/latency-tracker";
+import { stopTime } from "../whisperwoof/core/latency/stop-time";
 import { PERCEIVED_LATENCY_BUDGET_MS } from "../whisperwoof/core/latency/types";
 import { EMPTY_LIVE_SEGMENTS, toLiveSegments } from "../whisperwoof/core/live/live-dictation";
 import { NOTICE_MS, noticeExcerpt } from "../whisperwoof/core/indicator/notices";
 import { copyTextFromOverlay } from "../whisperwoof/core/router/copy-to-clipboard";
+import { deliver, destinationFor, offerRecovery } from "../whisperwoof/core/router/dictation-delivery";
 import { routeForHotkey } from "../whisperwoof/core/router/dictation-route";
 import {
   MIXED_LANGUAGE_TIP_KEY,
@@ -64,11 +66,12 @@ export const useAudioRecording = (notify, options = {}) => {
   // marked through each pipeline stage, finalized + persisted to
   // bf_entries.metadata.timings when the capture completes.
   const latencyTrackerRef = useRef(null);
-  const { onToggle } = options;
+  const { onToggle, dismiss } = options;
+  const [pendingDeliveries, setPendingDeliveries] = useState(0);
 
   const performStartRecording = useCallback(async () => {
     if (startLockRef.current) return false;
-    startLockRef.current = true;
+    const request = (startLockRef.current = {});
     setIsStarting(true);
     setLiveNotice(null);
     try {
@@ -81,12 +84,15 @@ export const useAudioRecording = (notify, options = {}) => {
       // we know the user is trying to record. `hotkey` is marked now,
       // `micOpen` lands a few ms later once startRecording returns true.
       const tracker = new LatencyTracker();
+      activeHotkeyRef.current = null;
+      setDictationRoute("paste-at-cursor");
       tracker.mark("hotkey");
       latencyTrackerRef.current = tracker;
 
       // Retry STT config fetch if it wasn't loaded on mount (e.g. auth wasn't ready)
       if (!audioManagerRef.current.sttConfig) {
         const config = await window.electronAPI.getSttConfig?.();
+        if (startLockRef.current !== request) return false;
         if (config?.success) {
           audioManagerRef.current.setSttConfig(config);
         }
@@ -97,6 +103,7 @@ export const useAudioRecording = (notify, options = {}) => {
         : await audioManagerRef.current.startRecording();
 
       // Result is either `false` (didn't start) or `{ success: true, micAcquiredAt, micOpenAt? }`
+      if (startLockRef.current !== request) return false;
       const didStart = result && result.success;
 
       if (didStart) {
@@ -131,14 +138,16 @@ export const useAudioRecording = (notify, options = {}) => {
 
       return didStart;
     } finally {
-      startLockRef.current = false;
-      setIsStarting(false);
+      if (startLockRef.current === request) {
+        startLockRef.current = false;
+        setIsStarting(false);
+      }
     }
   }, []);
 
-  const performStopRecording = useCallback(async () => {
+  const performStopRecording = useCallback(async (sentAt) => {
     if (stopLockRef.current) return false;
-    stopLockRef.current = true;
+    const request = (stopLockRef.current = {});
     try {
       if (!audioManagerRef.current) return false;
 
@@ -149,8 +158,10 @@ export const useAudioRecording = (notify, options = {}) => {
       // between "user is speaking" and "processing has begun". In
       // non-streaming mode the audio manager queues processAudio
       // immediately; in streaming mode the final chunk flush starts.
-      latencyTrackerRef.current?.mark("micStop");
-      latencyTrackerRef.current?.mark("sttStart");
+      const tracker = latencyTrackerRef.current;
+      const stop = stopTime(sentAt, tracker?.get("hotkey"));
+      tracker?.mark("micStop", stop);
+      tracker?.mark("sttStart", stop);
 
       if (currentState.isStreaming || currentState.isStreamingStartInProgress) {
         void playStopCue();
@@ -165,8 +176,21 @@ export const useAudioRecording = (notify, options = {}) => {
 
       return didStop;
     } finally {
-      stopLockRef.current = false;
+      if (stopLockRef.current === request) stopLockRef.current = false;
     }
+  }, []);
+
+  // The cancel button and stray Fn taps have exactly the same discard semantics.
+  const cancelRecording = useCallback(() => {
+    startLockRef.current = false;
+    stopLockRef.current = false;
+    setIsStarting(false);
+    activeHotkeyRef.current = null;
+    latencyTrackerRef.current = null;
+    if (getSettings().pauseMediaOnDictation) {
+      window.electronAPI?.resumeMediaPlayback?.();
+    }
+    return audioManagerRef.current?.cancelRecording() ?? false;
   }, []);
 
   useEffect(() => {
@@ -254,6 +278,11 @@ export const useAudioRecording = (notify, options = {}) => {
         setProcessingPhase(phase);
       },
       onTranscriptionComplete: async (result) => {
+        const manager = audioManagerRef.current;
+        const tracker = latencyTrackerRef.current;
+        markRecognition(tracker, result);
+        const capturedAudio = manager.takeCapturedAudio();
+        const retain = getSettings().dataRetentionEnabled;
         if (getSettings().pauseMediaOnDictation) {
           window.electronAPI?.resumeMediaPlayback?.();
         }
@@ -273,45 +302,107 @@ export const useAudioRecording = (notify, options = {}) => {
             return;
           }
 
-          clearTimeout(liveDoneTimerRef.current);
-          setLiveFinalText(transcribedText);
-          liveDoneTimerRef.current = setTimeout(() => setLiveFinalText(""), LIVE_DONE_HOLD_MS);
-
-          // WhisperWoof latency: the STT stage just completed — mark it.
-          // The tracker was started in performStartRecording (hotkey) and
-          // advanced through micOpen/micStop/sttStart in start/stop.
-          const tracker = latencyTrackerRef.current;
-          tracker?.mark("sttEnd");
-          const pipelineStart = performance.now();
-          const timings = {};
-
-
-          // Polish already happened upstream in audioManager.processTranscription
-          // (gated by Intelligence > "Enable text cleanup"). result.text is
-          // polished output, result.rawText is the unpolished transcript.
-          // See audioManager.js:648 for the canonical polish call.
           const textToPaste = result.text;
           const rawText = result.rawText ?? result.text;
-          timings.polishMs = result.timings?.reasoningProcessingDurationMs ?? 0;
-
-          // WhisperWoof: Log full pipeline timing
-          timings.totalMs = Math.round(performance.now() - pipelineStart);
-          logger.info("WhisperWoof pipeline timing", timings, "whisperwoof");
-
-          // Show timing in debug mode
-          if (localStorage.getItem("whisperwoof-debug") === "true") {
+          const hotkeyUsed = activeHotkeyRef.current ?? "Fn";
+          const routedTo = routeForHotkey(hotkeyUsed);
+          const { autoPasteEnabled, keepTranscriptionInClipboard } = getSettings();
+          const destination = destinationFor(routedTo, autoPasteEnabled, keepTranscriptionInClipboard);
+          const pasteOptions = {
+            dictation: true,
+            fromStreaming: !!result.source?.includes("streaming"),
+            restoreClipboard: !keepTranscriptionInClipboard,
+          };
+          const copy = () => copyTextFromOverlay(textToPaste, window.electronAPI, (text) =>
+            navigator.clipboard.writeText(text)
+          );
+          const complete = () => setCompletedCount((count) => count + 1);
+          // Keep the overlay available until we can show a receipt or recovery.
+          setPendingDeliveries((count) => count + 1);
+          tracker?.mark("pasteStart");
+          const receipt = await deliver(destination, {
+            paste: () => manager.safePaste(textToPaste, pasteOptions),
+            copy,
+            save: (project) => project
+              ? window.electronAPI?.whisperwoofSaveProjectNote?.(textToPaste)
+              : window.electronAPI?.whisperwoofSaveMarkdown?.(textToPaste),
+          });
+          const delivery = receipt.status;
+          const delivered = delivery !== "failed" && delivery !== "transcribed";
+          if (delivered) tracker?.mark("pasteEnd");
+          setPendingDeliveries((count) => count - 1);
+          const current = latencyTrackerRef.current === tracker && manager === audioManagerRef.current;
+          const live = current && isLiveModeRef.current;
+          const savedNoteName = delivery === "saved" ? receipt.note.name : null;
+          if (current) setTranscript(retain ? textToPaste : "");
+          if (delivery === "failed") {
+            offerRecovery({
+              destination, text: textToPaste, notify, dismiss, t, copy,
+              paste: () => manager.safePaste(textToPaste, { ...pasteOptions, retry: true }),
+              onRecovered: complete,
+            });
+          } else if (delivery === "transcribed") {
             notify({
-              sign: "Debug",
-              title: `Pipeline: ${timings.totalMs}ms`,
-              description: `Polish: ${timings.polishMs ?? "?"}ms`,
+              sign: "Done",
+              title: t("hooks.audioRecording.autoPasteDisabled"),
+              description: noticeExcerpt(textToPaste),
               durationMs: NOTICE_MS.brief,
             });
+          } else {
+            complete();
+            // A previous result must never replace a newer capture's live frame.
+            if (live) {
+              setDictationRoute(destination);
+              clearTimeout(liveDoneTimerRef.current);
+              setLiveFinalText(transcribedText);
+              liveDoneTimerRef.current = setTimeout(() => setLiveFinalText(""), LIVE_DONE_HOLD_MS);
+            } else if (delivery === "copied") {
+              notify({
+                sign: "Copied",
+                tone: "success",
+                title: t("hooks.audioRecording.copied"),
+                description: noticeExcerpt(textToPaste),
+                durationMs: NOTICE_MS.brief,
+              });
+            } else if (delivery === "saved") {
+              const project = destination === "project";
+              notify({
+                sign: project ? "Filed" : "Saved",
+                tone: "success",
+                title: project ? `Saved to ${receipt.note.project?.name ?? "project"}` : "Saved as note",
+                description: noticeExcerpt(textToPaste),
+                durationMs: NOTICE_MS.withDetail,
+                actions: [{
+                  label: "Open",
+                  onClick: () => window.electronAPI?.whisperwoofOpenVoiceNote?.(savedNoteName ?? null),
+                }],
+              });
+            }
           }
 
-          setTranscript(textToPaste);
-          // Counts successful dictations so the indicator can celebrate only when
-          // text actually landed (not on cancel, error, or silence).
-          setCompletedCount((count) => count + 1);
+          // The first attempt alone defines latency. Human retry time, notices
+          // and history I/O must not inflate the measure or turn failure into PASS.
+          const capturedTimings = tracker?.toTimings() ?? null;
+          const speakingDurationMs = capturedTimings?.speakingMs ?? null;
+          if (current) latencyTrackerRef.current = null;
+          if (capturedTimings) {
+            const budget = PERCEIVED_LATENCY_BUDGET_MS;
+            const { perceivedMs, sttMs, polishMs, pasteMs } = capturedTimings;
+            const measured = delivery === "pasted" && perceivedMs != null;
+            const label = measured ? (perceivedMs <= budget ? "PASS" : "OVER") : delivery;
+            logger.info(`WhisperWoof latency [${label}]`, {
+              ...capturedTimings, budget, delivery,
+            }, "whisperwoof");
+            if (measured && localStorage.getItem("whisperwoof-debug") === "true") {
+              const ms = (value) => value == null ? "—" : value + "ms";
+              notify({
+                sign: "Debug",
+                title: `Release → paste: ${ms(perceivedMs)} / ${ms(budget)}`,
+                description: `STT ${ms(sttMs)} · Polish ${ms(polishMs)} · Paste ${ms(pasteMs)}`,
+                durationMs: NOTICE_MS.brief,
+              });
+            }
+          }
 
           // Once, after the first dictation Whisper heard as Chinese, Japanese
           // or Korean: Auto mode hears one language per recording, so a long
@@ -340,168 +431,39 @@ export const useAudioRecording = (notify, options = {}) => {
             }
           }
 
-          // WhisperWoof: Route based on active hotkey combo
-          const hotkeyUsed = activeHotkeyRef.current ?? "Fn";
-          const routedTo = routeForHotkey(hotkeyUsed);
-          // The live panel already says "Copied" / "Saved as note".
-          const showRouteNotice = !isLiveModeRef.current;
-          // The note fn+N / fn+P just wrote; linked to this dictation's entry
-          // once that's saved below, so the Notes view can play the recording.
-          let savedNoteName = null;
-          const openNoteAction = (name) => ({
-            label: "Open",
-            onClick: () => window.electronAPI?.whisperwoofOpenVoiceNote?.(name ?? null),
-          });
-
-          const isStreaming = result.source?.includes("streaming");
-          const { autoPasteEnabled, keepTranscriptionInClipboard } = getSettings();
-
-          tracker?.mark("pasteStart");
-          if (routedTo === "copy-to-clipboard") {
-            // Fn+T: Copy to clipboard only (don't paste at cursor)
-            await copyTextFromOverlay(textToPaste, window.electronAPI, (text) =>
-              navigator.clipboard.writeText(text)
-            );
-            logger.info("WhisperWoof routed to clipboard", { hotkeyUsed, textLength: textToPaste.length }, "whisperwoof");
-            if (showRouteNotice) {
-              notify({
-                sign: "Copied",
-                tone: "success",
-                title: t("hooks.audioRecording.copied", "Copied to clipboard"),
-                description: noticeExcerpt(textToPaste),
-                durationMs: NOTICE_MS.brief,
-              });
-            }
-          } else if (routedTo === "save-as-markdown") {
-            // Fn+N: Save as Markdown file
-            const saveResult = await window.electronAPI?.whisperwoofSaveMarkdown?.(textToPaste);
-            if (saveResult?.success) {
-              savedNoteName = saveResult.name ?? null;
-              logger.info("WhisperWoof routed to markdown", { hotkeyUsed, filePath: saveResult.filePath }, "whisperwoof");
-              if (showRouteNotice) {
-                notify({
-                  sign: "Saved",
-                  tone: "success",
-                  title: "Saved as note",
-                  description: noticeExcerpt(textToPaste),
-                  durationMs: NOTICE_MS.withDetail,
-                  actions: [openNoteAction(saveResult.name)],
-                });
-              }
-            } else {
-              logger.error(`WhisperWoof markdown save failed: ${saveResult?.error || "unknown"}`);
-              notify({ sign: "Error", tone: "error", title: "Failed to save note", description: saveResult?.error });
-            }
-          } else if (routedTo === "project") {
-            // Fn+P: save as a note in the default project (Inbox until the
-            // user picks another in Projects).
-            const saveResult = await window.electronAPI?.whisperwoofSaveProjectNote?.(textToPaste);
-            if (saveResult?.success) {
-              savedNoteName = saveResult.name ?? null;
-              logger.info("WhisperWoof routed to project", { hotkeyUsed, project: saveResult.project?.name }, "whisperwoof");
-              if (showRouteNotice) {
-                notify({
-                  sign: "Filed",
-                  tone: "success",
-                  title: `Saved to ${saveResult.project?.name ?? "project"}`,
-                  description: noticeExcerpt(textToPaste),
-                  durationMs: NOTICE_MS.withDetail,
-                  actions: [openNoteAction(saveResult.name)],
-                });
-              }
-            } else {
-              logger.error(`WhisperWoof project note save failed: ${saveResult?.error || "unknown"}`);
-              notify({ sign: "Error", tone: "error", title: "Couldn't save to project", description: saveResult?.error });
-            }
-          } else if (autoPasteEnabled) {
-            const pasteStart = performance.now();
-            await audioManagerRef.current.safePaste(textToPaste, {
-              ...(isStreaming ? { fromStreaming: true } : {}),
-              restoreClipboard: !keepTranscriptionInClipboard,
-            });
-            logger.info(
-              "Paste timing",
-              {
-                pasteMs: Math.round(performance.now() - pasteStart),
-                source: result.source,
-                textLength: result.text.length,
-              },
-              "streaming"
-            );
-          } else {
-            if (keepTranscriptionInClipboard) {
-              await copyTextFromOverlay(textToPaste, window.electronAPI, (text) =>
-                navigator.clipboard.writeText(text)
-              );
-            }
-            logger.info(
-              "WhisperWoof auto-paste disabled — skipped paste-at-cursor",
-              { hotkeyUsed, textLength: textToPaste.length, copiedToClipboard: keepTranscriptionInClipboard },
-              "whisperwoof"
-            );
-            notify({
-              sign: "Done",
-              title: t("hooks.audioRecording.autoPasteDisabled", "Transcribed (auto-paste off)"),
-              description: noticeExcerpt(textToPaste),
-              durationMs: NOTICE_MS.brief,
-            });
-          }
-          tracker?.mark("pasteEnd");
-
           // Awaited (after the paste, so nothing the user sees waits on it):
           // the upstream row's id is the only link from this entry to the
           // audio file it was transcribed from, which History → Regenerate
-          // needs. Retention off / failure → no id, and the entry still saves.
-          const saved = await audioManagerRef.current.saveTranscription(textToPaste, rawText);
+          // needs. Without retention neither history store should receive the text.
+          const saved = retain
+            ? await manager.saveTranscription(textToPaste, rawText, capturedAudio)
+            : null;
 
-          // WhisperWoof: Build latency timings + persist to bf_entries
-          const capturedTimings = tracker?.toTimings() ?? null;
-          const speakingDurationMs = capturedTimings?.speakingMs ?? null;
-
-          if (capturedTimings) {
-            const budget = PERCEIVED_LATENCY_BUDGET_MS;
-            const pMs = capturedTimings.perceivedMs;
-            const label = pMs != null && pMs <= budget ? "PASS" : "OVER";
-            logger.info(
-              `WhisperWoof latency [${label}]`,
-              {
-                perceivedMs: pMs,
-                budget,
-                startupMs: capturedTimings.startupMs,
-                micAcquireMs: capturedTimings.micAcquireMs,
-                speakingMs: capturedTimings.speakingMs,
-                sttMs: capturedTimings.sttMs,
-                polishMs: capturedTimings.polishMs,
-                pasteMs: capturedTimings.pasteMs,
-                totalMs: capturedTimings.totalMs,
+          // Explicit note/clipboard routes above remain available in privacy mode.
+          let entrySaved;
+          if (retain && getSettings().dataRetentionEnabled) {
+            entrySaved = window.electronAPI?.whisperwoofSaveEntry?.({
+              source: 'voice',
+              rawText: rawText,
+              polished: textToPaste !== rawText ? textToPaste : null,
+              routedTo,
+              hotkeyUsed,
+              durationMs: speakingDurationMs,
+              projectId: null,
+              audioPath: null,
+              metadata: {
+                delivery,
+                ...(capturedTimings ? { timings: capturedTimings } : {}),
+                ...(saved?.id ? { transcriptionId: saved.id } : {}),
+                // What produced this text, so History can show it and offer a
+                // different model for regeneration.
+                stt: {
+                  source: result.source ?? null,
+                  model: result.model ?? result.sttModel ?? null,
+                },
               },
-              "whisperwoof"
-            );
+            });
           }
-
-          // Reset tracker for next capture
-          latencyTrackerRef.current = null;
-
-          const entrySaved = window.electronAPI?.whisperwoofSaveEntry?.({
-            source: 'voice',
-            rawText: rawText,
-            polished: textToPaste !== rawText ? textToPaste : null,
-            routedTo,
-            hotkeyUsed,
-            durationMs: speakingDurationMs,
-            projectId: null,
-            audioPath: null,
-            metadata: {
-              ...(capturedTimings ? { timings: capturedTimings } : {}),
-              ...(saved?.id ? { transcriptionId: saved.id } : {}),
-              // What produced this text, so History can show it and offer a
-              // different model for regeneration.
-              stt: {
-                source: result.source ?? null,
-                model: result.model ?? result.sttModel ?? null,
-              },
-            },
-          });
           if (savedNoteName) {
             const noteName = savedNoteName;
             Promise.resolve(entrySaved).then((saved) => {
@@ -511,7 +473,7 @@ export const useAudioRecording = (notify, options = {}) => {
             });
           }
 
-          if (result.source === "openai" && getSettings().useLocalWhisper) {
+          if (result.source?.startsWith("openai") && !result.source.includes("streaming") && getSettings().useLocalWhisper) {
             notify({
               sign: "Cloud",
               title: t("hooks.audioRecording.fallback.title"),
@@ -531,8 +493,8 @@ export const useAudioRecording = (notify, options = {}) => {
             });
           }
 
-          if (audioManagerRef.current.shouldUseStreaming()) {
-            audioManagerRef.current.warmupStreamingConnection();
+          if (audioManagerRef.current === manager && manager.shouldUseStreaming()) {
+            manager.warmupStreamingConnection();
           }
         }
       },
@@ -563,8 +525,8 @@ export const useAudioRecording = (notify, options = {}) => {
       await performStartRecording();
     };
 
-    const handleStop = async () => {
-      await performStopRecording();
+    const handleStop = async (sentAt) => {
+      await performStopRecording(sentAt);
     };
 
     const disposeToggle = window.electronAPI.onToggleDictation(() => {
@@ -582,30 +544,15 @@ export const useAudioRecording = (notify, options = {}) => {
       setDictationRoute(routeForHotkey(hotkeyUsed));
     });
 
-    const disposeStop = window.electronAPI.onStopDictation?.((hotkeyUsed) => {
+    const disposeStop = window.electronAPI.onStopDictation?.((hotkeyUsed, sentAt) => {
       activeHotkeyRef.current = hotkeyUsed ?? null;
       setDictationRoute(routeForHotkey(hotkeyUsed));
-      handleStop();
+      handleStop(sentAt);
       onToggle?.();
     });
 
-    // A stray single Fn tap: the main-process activation machine decided
-    // nothing meaningful was said — discard the capture, paste nothing.
-    // Same teardown as the hook's cancelRecording(): a cloud streaming
-    // session has no MediaRecorder to cancel, and paused media must resume.
     const disposeCancel = window.electronAPI.onCancelDictation?.(() => {
-      activeHotkeyRef.current = null;
-      const manager = audioManagerRef.current;
-      if (manager) {
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
-        }
-        if (manager.getState().isStreaming) {
-          manager.stopStreamingRecording();
-        } else {
-          manager.cancelRecording();
-        }
-      }
+      cancelRecording();
       onToggle?.();
     });
 
@@ -627,6 +574,8 @@ export const useAudioRecording = (notify, options = {}) => {
 
     // Cleanup
     return () => {
+      startLockRef.current = false;
+      stopLockRef.current = false;
       disposeToggle?.();
       disposeStart?.();
       disposeStop?.();
@@ -639,27 +588,11 @@ export const useAudioRecording = (notify, options = {}) => {
         audioManagerRef.current.cleanup();
       }
     };
-  }, [notify, onToggle, performStartRecording, performStopRecording, t]);
-
-  const cancelRecording = async () => {
-    if (audioManagerRef.current) {
-      const state = audioManagerRef.current.getState();
-      if (getSettings().pauseMediaOnDictation) {
-        window.electronAPI?.resumeMediaPlayback?.();
-      }
-      if (state.isStreaming) {
-        return await audioManagerRef.current.stopStreamingRecording();
-      }
-      return audioManagerRef.current.cancelRecording();
-    }
-    return false;
-  };
+  }, [notify, dismiss, onToggle, performStartRecording, performStopRecording, cancelRecording, t]);
 
   const cancelProcessing = () => {
-    if (audioManagerRef.current) {
-      return audioManagerRef.current.cancelProcessing();
-    }
-    return false;
+    if (!audioManagerRef.current?.getState().isProcessing) return false;
+    return cancelRecording();
   };
 
   const toggleListening = async () => {
@@ -673,6 +606,7 @@ export const useAudioRecording = (notify, options = {}) => {
   return {
     isRecording,
     isProcessing,
+    isDelivering: pendingDeliveries > 0,
     completedCount,
     processingPhase,
     isStreaming,
