@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -40,10 +40,15 @@ jobs:
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
-  release:
-    name: Build & Release macOS
+  quality:
     needs: check
     if: needs.check.outputs.should_release == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Build & Release macOS
+    needs: [check, quality]
+    if: needs.check.outputs.should_release == 'true' && needs.quality.result == 'success'
     runs-on: macos-latest # Apple Silicon (arm64), same runner as CI; macos-14 is no longer supported
     permissions:
       contents: write
@@ -81,7 +86,11 @@ jobs:
       # Bundle on-device engines. Authenticated (GITHUB_TOKEN) to avoid the 60/hr
       # unauthenticated GitHub API limit. Non-fatal: users can fetch at runtime.
       - name: Download whisper-cpp
-        run: npm run download:whisper-cpp || echo "::warning::whisper-cpp download failed — runtime fallback"
+        run: |
+          if ! npm run download:whisper-cpp; then
+            echo "::warning::whisper-cpp download failed — runtime fallback"
+            echo "ALLOW_MISSING_WHISPER=1" >> "$GITHUB_ENV"
+          fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -94,7 +103,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download sherpa-onnx (Parakeet)
-        run: npm run download:sherpa-onnx || echo "::warning::sherpa-onnx download failed — runtime fallback"
+        run: |
+          if ! npm run download:sherpa-onnx; then
+            echo "::warning::sherpa-onnx download failed — runtime fallback"
+            echo "ALLOW_MISSING_SHERPA=1" >> "$GITHUB_ENV"
+          fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -127,13 +140,9 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      # Fail the release instead of shipping an app that cannot run local AI.
-      - name: Verify llama-server is bundled in the app
-        run: |
-          APP=$(ls -d dist/mac-arm64/*.app | head -n 1)
-          BIN="$APP/Contents/Resources/bin/llama-server-darwin-arm64"
-          test -x "$BIN" || { echo "::error::$BIN missing from the built app"; exit 1; }
-          echo "Found $BIN"
+      # Verify the actual download, not just the intermediate .app.
+      - name: Smoke test packaged macOS ZIP
+        run: node scripts/smoke-macos-zip.js dist/*-arm64-mac.zip
 
       - name: Extract release notes from CHANGELOG
         id: notes
@@ -164,6 +173,7 @@ jobs:
         # Third-party action with write access: pinned to a commit (v2.6.2).
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
+          target_commitish: ${{ github.sha }}
           tag_name: v${{ needs.check.outputs.version }}
           name: WhisperWoof v${{ needs.check.outputs.version }}
           body: ${{ steps.notes.outputs.notes }}

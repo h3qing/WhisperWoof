@@ -103,6 +103,46 @@ export class LatencyTracker {
   }
 }
 
+// Monotonic timestamps stay in-process on a single recognition attempt.
+// Only the derived durations from toTimings() may be saved in history.
+interface RecognitionMarks {
+  sttEnd?: number;
+  polishStart?: number;
+  polishEnd?: number;
+  transcriptionProcessingDurationMs?: number;
+  reasoningProcessingDurationMs?: number;
+}
+
+/** Time only an actual model call, including the wait for a failed or timed-out one. */
+export async function timePolish<T>(marks: RecognitionMarks, run: () => Promise<T>): Promise<T> {
+  marks.polishStart = performance.now();
+  try {
+    return await run();
+  } finally {
+    marks.polishEnd = performance.now();
+    marks.reasoningProcessingDurationMs = Math.round(marks.polishEnd - marks.polishStart);
+  }
+}
+
+/** Import the successful attempt's marks, not the later delivery callback time. */
+export function markRecognition(
+  tracker: LatencyTracker | null | undefined,
+  result: { timings?: RecognitionMarks },
+): void {
+  const marks = result?.timings;
+  if (!tracker || marks?.sttEnd == null) return;
+  const stop = tracker.get("micStop");
+  if (stop != null) {
+    if (marks.sttEnd < stop) return; // Never attribute an old result to a new stop.
+    tracker.mark("sttStart", stop);
+  }
+  tracker.mark("sttEnd", marks.sttEnd);
+  if (marks.polishStart != null && marks.polishEnd != null) {
+    tracker.mark("polishStart", marks.polishStart);
+    tracker.mark("polishEnd", marks.polishEnd);
+  }
+}
+
 /**
  * Build a tracker with an injected fake clock for testing. Each call
  * to `now()` returns the next value from `sequence`; `wallClockMs`

@@ -335,6 +335,14 @@
   },
   "hooks": {
     "audioRecording": {
+      "pasteFailed": "Impossibile incollare",
+      "copyFailed": "Impossibile copiare",
+      "saveFailed": "Nota non salvata",
+      "retry": "Riprova",
+      "copy": "Copia",
+      "copied": "Copiato",
+      "pasted": "Incollato",
+      "autoPasteDisabled": "Trascritto (incolla automatico disattivato)",
       "errorTitles": {
         "sessionExpired": "Sessione scaduta",
         "offline": "Sei offline",
@@ -1566,6 +1574,8 @@
       "daysAgo": "{{count}}g"
     },
     "editor": {
+      "saveFailed": "Impossibile salvare la nota. Riprova prima di chiudere WhisperWoof.",
+      "quitWithoutSaving": "Esci senza salvare",
       "untitled": "Senza titolo",
       "noteTitle": "Titolo della nota",
       "stop": "Ferma",

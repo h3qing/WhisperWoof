@@ -13,7 +13,7 @@ const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
 const AudioStorageManager = require("./audioStorage");
 const MeetingAudioBuffer = require("./meetingAudioBuffer");
 const MeetingTranscriptCheckpoint = require("./meetingTranscriptCheckpoint");
-const { MeetingLocalSession, LOCAL_MEETING_SAMPLE_RATE } = require("./meetingLocalSession");
+const { MeetingLocalSession, LOCAL_MEETING_SAMPLE_RATE, transcriptJson } = require("./meetingLocalSession");
 const {
   normalizeAudioRetentionDays,
   audioRetentionCutoffMs,
@@ -25,7 +25,7 @@ const {
   sourcesToRotate,
   meetingConnectOptions,
   rotateMeetingStreams,
-  meetingTranscriptText,
+  finishMeetingStreams,
 } = require("./meetingSessionRotation");
 const { getModelRuntime } = require("./parakeetModelInfo");
 const vault = require("../whisperwoof/bridge/vault/vault-service");
@@ -160,13 +160,7 @@ class IPCHandlers {
     // Meetings are transcribed on this Mac when the local model is downloaded.
     this._meetingLocalSession = new MeetingLocalSession({
       parakeetManager: this.parakeetManager,
-      saveTranscript: (noteId, transcript) => {
-        const result = this.databaseManager.updateNote(noteId, { transcript });
-        // No note back means it was deleted: nothing was saved.
-        if (!result?.success || !result.note) return false;
-        this.broadcastToWindows("note-updated", result.note);
-        return true;
-      },
+      saveTranscript: (noteId, transcript) => this._saveMeetingTranscript(noteId, transcript),
     });
     this._meetingSessionRotationTimer = null;
     this._meetingReconnecting = {};
@@ -185,6 +179,8 @@ class IPCHandlers {
     // Audio Retention days from the renderer (sync-startup-preferences);
     // null until the first sync, which runs the first dictation-audio sweep.
     this._audioRetentionDays = null;
+    // Fail closed until a window has read its persisted preference.
+    this._dataRetentionEnabled = null;
     this._setupTextEditMonitor();
     this._setupAudioCleanup();
     this.setupHandlers();
@@ -301,6 +297,14 @@ class IPCHandlers {
   /** The app is quitting: stop the local meeting model now (its audio stays in the crash buffer). */
   shutdownLocalMeeting() {
     return this._meetingLocalSession?.shutdown() ?? Promise.resolve();
+  }
+
+  _saveMeetingTranscript(noteId, transcript) {
+    const result = this.databaseManager.updateNote(noteId, { transcript });
+    // SQLite UPDATE can succeed without a row when the note was deleted.
+    if (!result?.success || !result.note) return false;
+    this.broadcastToWindows("note-updated", result.note);
+    return true;
   }
 
   /** A meeting ended (stopped, failed to stop, or failed to start): run a lock that waited for it. */
@@ -605,7 +609,14 @@ class IPCHandlers {
       return this.environmentManager.createProductionEnvFile(apiKey);
     });
 
+    ipcMain.on("data-retention-changed", (_event, enabled, initial) => {
+      // A second window loading an old snapshot must not undo a recent toggle.
+      if (initial && this._dataRetentionEnabled != null) return;
+      if (typeof enabled === "boolean") this._dataRetentionEnabled = enabled;
+    });
+
     ipcMain.handle("db-save-transcription", async (event, text, rawText, options) => {
+      if (!this._dataRetentionEnabled) return { success: true, id: null, skipped: true };
       if (vault.isOn() && !this.databaseManager.db) {
         // Sealed until unlock; the renderer gets a stand-in id for the audio that follows.
         const pid = vaultInbox.provisionalTranscriptionId();
@@ -651,7 +662,9 @@ class IPCHandlers {
 
     // Audio storage handlers
     ipcMain.handle("save-transcription-audio", async (event, id, audioBuffer, metadata) => {
-      if (!shouldStoreAudio(this._audioRetentionDays)) return { success: false, skipped: true };
+      if (!this._dataRetentionEnabled || !shouldStoreAudio(this._audioRetentionDays)) {
+        return { success: false, skipped: true };
+      }
       // Real and stand-in (negative) ids are integers; anything else would end up in a file name.
       if (!Number.isSafeInteger(id)) return { success: false, error: "Invalid transcription id" };
       // Locked between saving the transcription and its audio: the sealed file
@@ -1074,7 +1087,8 @@ class IPCHandlers {
       // If the floating dictation panel currently has focus, dismiss it so the
       // paste keystroke lands in the user's target app instead of the overlay.
       const mainWindow = this.windowManager?.mainWindow;
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
+      const restoringFocus = !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused();
+      if (restoringFocus) {
         if (process.platform === "darwin") {
           // hide() forces macOS to activate the previous app; showInactive()
           // restores the overlay without stealing focus.
@@ -1086,8 +1100,12 @@ class IPCHandlers {
           await new Promise((resolve) => setTimeout(resolve, 80));
         }
       }
+      // A paste temporarily puts the dictation on the clipboard. Exclude it
+      // before the write, even when no history entry will follow.
+      require("../whisperwoof/bridge/app-init").skipClipboardCapture(text);
       const result = await this.clipboardManager.pasteText(text, {
         ...options,
+        restoringFocus,
         webContents: event.sender,
       });
       const targetPid = this.textEditMonitor?.lastTargetPid || null;
@@ -1104,7 +1122,7 @@ class IPCHandlers {
         setTimeout(() => {
           try {
             debugLogger.debug("[AutoLearn] Starting monitoring", {
-              textPreview: text.substring(0, 80),
+              textLength: text.length,
             });
             this._autoLearnSession = {
               pairs: new Map(),
@@ -1136,6 +1154,7 @@ class IPCHandlers {
     });
 
     ipcMain.handle("write-clipboard", async (event, text) => {
+      require("../whisperwoof/bridge/app-init").skipClipboardCapture(text);
       return this.clipboardManager.writeClipboard(text, event.sender);
     });
 
@@ -2979,6 +2998,11 @@ class IPCHandlers {
 
     // WhisperWoof: Save entry to bf_entries table
     ipcMain.handle("whisperwoof-save-entry", async (event, entry) => {
+      // Cmd+K accepts typed commands, including explicit project entries.
+      // Guard automatic dictation history before both SQLite and locked inbox writes.
+      if (!this._dataRetentionEnabled && entry?.source === "voice" && entry.hotkeyUsed !== "Cmd+K") {
+        return { success: true, id: null, skipped: true };
+      }
       try {
         const fs = require("fs");
         const { saveWhisperWoofEntry } = require("../whisperwoof/bridge/app-init");
@@ -4654,13 +4678,12 @@ class IPCHandlers {
       streaming.onPartialTranscript = (text) => {
         send("meeting-transcription-segment", { text, source, type: "partial" });
       };
-      streaming.onFinalTranscript = (text, timestamp) => {
-        const segments = streaming.completedSegments;
-        const latestSegment = segments.length > 0 ? segments[segments.length - 1] : text;
+      streaming.onFinalTranscript = (_text, timestamp, latestSegment) => {
+        if (!latestSegment) return;
         debugLogger.debug("Meeting segment sending to renderer", {
           source,
-          text: latestSegment.slice(0, 80),
-          segmentCount: segments.length,
+          chars: latestSegment.length,
+          segmentCount: streaming.completedSegments.length,
         });
         send("meeting-transcription-segment", {
           text: latestSegment,
@@ -4795,17 +4818,14 @@ class IPCHandlers {
     };
 
     const disconnectMeetingStreaming = async () => {
-      const results = await Promise.all([
-        this._meetingMicStreaming
-          ? this._meetingMicStreaming.disconnect().catch(() => ({ text: "" }))
-          : Promise.resolve({ text: "" }),
-        this._meetingSystemStreaming
-          ? this._meetingSystemStreaming.disconnect().catch(() => ({ text: "" }))
-          : Promise.resolve({ text: "" }),
-      ]);
-
-      resetMeetingStreamingState();
-      return results;
+      try {
+        return await finishMeetingStreams(this._meetingRetiredStreams, {
+          mic: this._meetingMicStreaming,
+          system: this._meetingSystemStreaming,
+        });
+      } finally {
+        resetMeetingStreamingState();
+      }
     };
 
     const rollbackMeetingTranscriptionStart = async () => {
@@ -4843,7 +4863,11 @@ class IPCHandlers {
 
     // Pre-warm: fetch tokens + connect WebSockets before user hits record
     ipcMain.handle("meeting-transcription-prepare", async (event, options = {}) => {
-      if (meetingTranscriptionPrepareInProgress || meetingTranscriptionStartInProgress) {
+      if (
+        meetingTranscriptionPrepareInProgress ||
+        meetingTranscriptionStartInProgress ||
+        this.isMeetingRecording()
+      ) {
         debugLogger.debug("Meeting transcription prepare already in progress, ignoring");
         return { success: false, error: "Operation in progress" };
       }
@@ -4881,7 +4905,7 @@ class IPCHandlers {
     });
 
     // The window that starts a meeting owns it. If that window closes or reloads,
-    // its renderer (mic capture, segment listeners, saving to the note) is gone,
+    // its renderer (mic capture and segment listeners) is gone,
     // so the meeting stops here instead of streaming on unseen.
     let releaseMeetingOwner = () => {};
     const watchMeetingOwner = (webContents) => {
@@ -4952,9 +4976,8 @@ class IPCHandlers {
           };
         }
 
-        // No transcript checkpoint for a cloud meeting: it writes into the
-        // note's content, which holds the user's own notes. The window saves
-        // the transcript when the meeting stops.
+        // The legacy checkpoint writes into the user's handwritten content.
+        // Instead, save only transcript after the final stream commits.
 
         // Start session rotation timer (rotate at 25min to avoid OpenAI's 30min limit)
         this._startMeetingSessionRotation(event, options);
@@ -5101,12 +5124,13 @@ class IPCHandlers {
       }
       return pendingMeetingStop;
     };
-    // Quitting mid-meeting: a local meeting finishes its last clip first (main.js).
+    // Quitting mid-meeting: finish the last clip and save the note first (main.js).
     this.stopMeetingTranscription = stopMeetingTranscription;
 
     const finishMeetingTranscription = async ({ ownerGone }) => {
       releaseMeetingOwner();
       try {
+        const noteId = this._meetingStreamingOptions?.noteId;
         this._stopMeetingSessionRotation();
 
         if (this.audioTapManager) {
@@ -5121,25 +5145,37 @@ class IPCHandlers {
         // Force a final transcript checkpoint before disconnecting
         this._meetingTranscriptCheckpoint.forceCheckpoint();
 
-        const retired = this._meetingRetiredStreams;
-        const results = await disconnectMeetingStreaming();
-
-        const audioResult = this._meetingAudioBuffer.stop({ keepFiles: true });
+        const cloud = await disconnectMeetingStreaming();
         const checkpointResult = this._meetingTranscriptCheckpoint.stop();
-        const audioKept = this._releaseMeetingAudio(
-          audioResult,
-          local
-            ? local.complete
-            : // With its window gone, nothing saves a cloud meeting's transcript: keep the audio.
-              !ownerGone && checkpointResult.persisted && !this._meetingAudioUntranscribed
-        );
+        // Only main sees the final commits after the renderer disconnects.
+        // Persist before releasing the buffer (and the vault lock blocker).
+        let error;
+        if (local) {
+          if (!local.complete) error = "The local transcript is incomplete or couldn't be saved.";
+        } else {
+          if (cloud.incomplete || this._meetingAudioUntranscribed) {
+            error = "Part of the meeting could not be transcribed.";
+          }
+          if (noteId && cloud.segments.length) {
+            try {
+              if (!this._saveMeetingTranscript(noteId, transcriptJson(cloud.segments))) {
+                error = "The transcript couldn't be saved to its note.";
+              }
+            } catch {
+              error = "The transcript couldn't be saved to its note.";
+            }
+          }
+        }
+        const audioResult = this._meetingAudioBuffer.stop({ keepFiles: true });
+        const finished = local ? local.complete : !error && !!noteId && !ownerGone;
+        const audioKept = this._releaseMeetingAudio(audioResult, finished);
         this._afterMeetingStopped();
 
         return {
-          success: true,
-          transcript: local ? local.transcript : meetingTranscriptText(retired, results),
-          // Every line, the last clip's too.
-          ...(local && { segments: local.lines }),
+          success: !error,
+          ...(error && { error: error + (audioKept ? " Audio kept locally for recovery." : "") }),
+          transcript: local ? local.transcript : cloud.transcript,
+          segments: local ? local.lines : cloud.segments,
           audioBufferDir: audioKept ? audioResult.dir : undefined,
           audioFiles: audioKept ? audioResult.files : [],
           checkpointedSegments: checkpointResult.savedSegments,

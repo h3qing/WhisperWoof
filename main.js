@@ -1375,17 +1375,47 @@ if (gotSingleInstanceLock) {
     }
   });
 
-  // A meeting transcribed on this Mac finishes its last clip and saves it to
-  // its note before WhisperWoof quits: a few seconds, 20 at most.
-  let meetingStoppedForQuit = false;
+  // A second quit while the first is draining must wait for the same writes.
+  let drainingForQuit = false;
+  let readyToQuit = false;
   app.on("before-quit", (event) => {
-    // The updater emits a bare before-quit first; its real quit comes after it
-    // closes the windows, which starts the meeting's stop, and waits here.
-    if (!event || meetingStoppedForQuit || !ipcHandlers?.isLocalMeetingRecording()) return;
+    // The updater emits a bare event before closing its windows.
+    if (!event || readyToQuit) return;
+    const panel = windowManager?.controlPanelWindow;
+    const recording = ipcHandlers?.isMeetingRecording();
+    if (!drainingForQuit && !recording && !isLiveWindow(panel)) return;
     event.preventDefault();
-    meetingStoppedForQuit = true;
-    const timeout = new Promise((resolve) => setTimeout(resolve, 20_000));
-    Promise.race([ipcHandlers.stopMeetingTranscription(), timeout]).finally(() => app.quit());
+    if (drainingForQuit) return;
+    drainingForQuit = true;
+    const finishQuit = async () => {
+      if (recording) {
+        // Keep the existing upper bound for an unresponsive transcription engine.
+        const timeout = new Promise((resolve) => setTimeout(resolve, 20_000).unref());
+        await Promise.race([ipcHandlers.stopMeetingTranscription(), timeout]);
+      }
+      const { flushNoteDrafts } = require("./src/helpers/noteDraftQuit");
+      if (!(await flushNoteDrafts(panel, ipcMain))) {
+        const { response } = await dialog.showMessageBox({
+          type: "warning",
+          message: i18nMain.t("notes.editor.saveFailed"),
+          buttons: [i18nMain.t("titleBar.cancel"), i18nMain.t("notes.editor.quitWithoutSaving")],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (response !== 1) {
+          if (isLiveWindow(panel)) panel.show();
+          return;
+        }
+      }
+      readyToQuit = true;
+      app.quit();
+    };
+    finishQuit().catch((error) => {
+      debugLogger.error("Failed to finish pending saves before quitting", { error: error.message });
+    }).finally(() => {
+      drainingForQuit = false;
+      if (!readyToQuit && windowManager) windowManager.isQuitting = false;
+    });
   });
 
   app.on("will-quit", () => {

@@ -335,6 +335,14 @@
   },
   "hooks": {
     "audioRecording": {
+      "pasteFailed": "貼り付けに失敗しました",
+      "copyFailed": "コピーできませんでした",
+      "saveFailed": "ノートを保存できませんでした",
+      "retry": "再試行",
+      "copy": "コピー",
+      "copied": "コピーしました",
+      "pasted": "貼り付けました",
+      "autoPasteDisabled": "文字起こし完了（自動貼り付けオフ）",
       "errorTitles": {
         "sessionExpired": "セッション期限切れ",
         "offline": "オフラインです",
@@ -1477,6 +1485,8 @@
   },
   "notes": {
     "editor": {
+      "saveFailed": "ノートを保存できませんでした。WhisperWoof を終了する前に再試行してください。",
+      "quitWithoutSaving": "保存せずに終了",
       "transcribe": "文字起こし",
       "staleIndicator": "強化後にコンテンツが変更されました",
       "live": "ライブ",

@@ -118,3 +118,19 @@ describe("ClipboardManager puts the earlier clipboard back only when it isn't pr
     expect(withHistory(false)._shouldRestoreClipboard({ restoreClipboard: false })).toBe(false);
   });
 });
+
+describe("macOS paste dispatch timing", () => {
+  const cm = Object.create(ClipboardManager.prototype);
+  it("uses the streaming delay only for native dictation when focus stays put", () => {
+    expect(cm._macPasteDelay(true, { dictation: true })).toBe(15);
+    expect(cm._macPasteDelay(false, { dictation: true })).toBe(120);
+    expect(cm._macPasteDelay(true, {})).toBe(120);
+    expect(cm._macPasteDelay(false, { fromStreaming: true })).toBe(50);
+  });
+
+  it("allows a full focus switch after overlay interaction or retry", () => {
+    for (const option of [{ restoringFocus: true }, { retry: true }]) {
+      expect(cm._macPasteDelay(true, { dictation: true, fromStreaming: true, ...option })).toBe(120);
+    }
+  });
+});

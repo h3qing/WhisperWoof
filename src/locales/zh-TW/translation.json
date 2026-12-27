@@ -337,6 +337,14 @@
   },
   "hooks": {
     "audioRecording": {
+      "pasteFailed": "貼上失敗，請定位游標後重試",
+      "copyFailed": "複製失敗",
+      "saveFailed": "筆記儲存失敗",
+      "retry": "重試貼上",
+      "copy": "複製",
+      "copied": "已複製",
+      "pasted": "已貼上",
+      "autoPasteDisabled": "已轉寫，自動貼上已關閉",
       "errorTitles": {
         "sessionExpired": "工作階段已過期",
         "offline": "你目前離線",
@@ -1609,6 +1617,8 @@
       "daysAgo": "{{count}} 天前"
     },
     "editor": {
+      "saveFailed": "筆記未能儲存，請在結束 WhisperWoof 前重試。",
+      "quitWithoutSaving": "不儲存並結束",
       "untitled": "未命名",
       "noteTitle": "筆記標題",
       "stop": "停止",

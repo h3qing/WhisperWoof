@@ -474,7 +474,7 @@ class WindowManager {
       return;
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send("stop-dictation", hotkeyUsed);
+      this.mainWindow.webContents.send("stop-dictation", hotkeyUsed, performance.timeOrigin + performance.now());
       this._isDictatingToggle = false;
       this.meetingDetectionEngine?.setUserRecording(false);
       holdImageText(false);

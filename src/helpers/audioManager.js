@@ -1,3 +1,4 @@
+import { timePolish } from "../whisperwoof/core/latency/latency-tracker";
 import ReasoningService from "../services/ReasoningService";
 import { API_ENDPOINTS, buildApiUrl, normalizeBaseUrl } from "../config/constants";
 import logger from "../utils/logger";
@@ -107,6 +108,9 @@ class AudioManager {
     });
     this.mediaRecorder = null;
     this.audioChunks = [];
+    // Ownership, not a busy flag, determines whether async results may be delivered.
+    this._capture = null;
+    this._streamClosing = null;
     this.isRecording = false;
     this.isProcessing = false;
     this.onStateChange = null;
@@ -182,6 +186,7 @@ class AudioManager {
   }
 
   async _startLocalStreamTap(micStream, model) {
+    const capture = this._capture;
     this._localStreamBuffered = [];
     this._localStreamText = "";
     this._localStreamReady = false;
@@ -206,16 +211,17 @@ class AudioManager {
     }
 
     try {
-      this._localTapCtx = await this._ensureLocalTapContext();
-      await this._localTapCtx.resume();
-      this._localTapSource = this._localTapCtx.createMediaStreamSource(micStream);
-      // Released while the worklet loaded: stop already tore the tap down.
-      if (!this._localStreamActive || !this._localTapCtx) return;
+      const context = await this._ensureLocalTapContext();
+      if (capture !== this._capture || !this._localStreamActive) return;
+      this._localTapCtx = context;
+      await context.resume();
+      if (capture !== this._capture || !this._localStreamActive) return;
+      this._localTapSource = context.createMediaStreamSource(micStream);
       this._localTapNode = new AudioWorkletNode(this._localTapCtx, "pcm-streaming-processor", {
         processorOptions: { targetRate: 16000 },
       });
       this._localTapNode.port.onmessage = (event) => {
-        if (!this._localStreamActive) return;
+        if (capture !== this._capture || !this._localStreamActive) return;
         // Until the main-process stream exists, chunks sent over IPC are
         // dropped there — buffer renderer-side and flush once start resolves.
         if (this._localStreamReady) {
@@ -226,8 +232,13 @@ class AudioManager {
       };
       this._localTapSource.connect(this._localTapNode);
 
-      const started = await window.electronAPI?.parakeetStreamStart?.({ model });
-      if (!this._localStreamActive) {
+      // The IPC endpoint owns one stream. Let a cancelled cold start finish
+      // (and send its abort) before asking it for the next stream.
+      if (this._localStarting) await this._localStarting.catch(() => {});
+      if (capture !== this._capture || !this._localStreamActive) return;
+      this._localStarting = window.electronAPI?.parakeetStreamStart?.({ model });
+      const started = await this._localStarting;
+      if (capture !== this._capture || !this._localStreamActive) {
         // Released during a cold start: the stream main just created has no owner.
         if (started?.success) window.electronAPI?.parakeetStreamAbort?.();
         return;
@@ -248,6 +259,7 @@ class AudioManager {
         this.onLiveStreamUnavailable?.(liveNoticeForError(started?.error));
       }
     } catch (e) {
+      if (capture !== this._capture || !this._localStreamActive) return;
       logger.warn("Local stream tap setup failed", { error: e.message }, "audio");
       this._teardownLocalStreamTap();
       this.onLiveStreamUnavailable?.(liveNoticeForError(e));
@@ -302,6 +314,7 @@ class AudioManager {
    */
   async _stopLocalStreamTap({ abort = false } = {}) {
     if (!this._localStreamActive) return { streamed: false, text: "" };
+    const capture = this._capture;
     const wasReady = this._localStreamReady;
     if (abort) {
       const draft = this._localStreamText || "";
@@ -315,6 +328,7 @@ class AudioManager {
       this._localTapNode?.port.postMessage("stop");
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 40));
+    if (capture !== this._capture) return { streamed: false, text: "" };
     this._teardownLocalStreamTap();
     if (!wasReady) {
       window.electronAPI?.parakeetStreamAbort?.();
@@ -589,14 +603,20 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   async startRecording() {
+    if (this.isRecording || this.isProcessing || this.mediaRecorder?.state === "recording") {
+      return false;
+    }
+    const capture = (this._capture = {});
+    let micStream;
     try {
-      if (this.isRecording || this.isProcessing || this.mediaRecorder?.state === "recording") {
-        return false;
-      }
-
       const tStart = performance.now();
       const constraints = await this.getAudioConstraints();
-      const micStream = await this._openMicStream(constraints);
+      if (capture !== this._capture) return false;
+      micStream = await this._openMicStream(constraints);
+      if (capture !== this._capture) {
+        micStream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
       const tMicAcquired = performance.now();
 
       const audioTrack = micStream.getAudioTracks()[0];
@@ -651,18 +671,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       this.recordingMimeType = this.mediaRecorder.mimeType || "audio/webm";
 
       this.mediaRecorder.ondataavailable = (event) => {
-        this.audioChunks.push(event.data);
+        if (capture === this._capture) this.audioChunks.push(event.data);
       };
 
       this.mediaRecorder.onstop = async () => {
-        // Clean up silence detection
-        if (this._silenceInterval) {
-          clearInterval(this._silenceInterval);
-          this._silenceInterval = null;
-        }
-        this._silenceCtx?.close().catch(() => {});
-        this._silenceCtx = null;
-        this._silenceAnalyser = null;
+        micStream.getTracks().forEach((track) => track.stop());
+        if (capture !== this._capture) return;
+        this._stopSilenceDetection();
 
         this.isRecording = false;
         this.isProcessing = true;
@@ -694,6 +709,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         if (this._localStreamActive) {
           const useStreamed = !!plan?.useStreamedAsFinal;
           const streamed = await this._stopLocalStreamTap({ abort: !useStreamed });
+          if (capture !== this._capture) return;
           if (useStreamed && streamed.streamed) streamedText = streamed.text;
           if (!useStreamed && streamed.text?.trim()) streamedDraft = streamed.text;
         }
@@ -704,8 +720,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           streamedDraft,
           streamModel: plan?.previewModel || null,
         });
-
-        micStream.getTracks().forEach((track) => track.stop());
       };
 
       this.mediaRecorder.start();
@@ -721,6 +735,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
       return { success: true, micAcquiredAt: tMicAcquired };
     } catch (error) {
+      micStream?.getTracks().forEach((track) => track.stop());
+      if (capture !== this._capture) return false;
+      this._stopSilenceDetection();
       let errorTitle = "Recording Error";
       let errorDescription = `Failed to access microphone: ${error.message}`;
 
@@ -753,41 +770,76 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     return false;
   }
 
+  _stopSilenceDetection() {
+    clearInterval(this._silenceInterval);
+    this._silenceInterval = null;
+    this._silenceCtx?.close().catch(() => {});
+    this._silenceCtx = null;
+    this._silenceAnalyser = null;
+  }
+
+  // Closing the transport must never run the normal stop path: it finalizes,
+  // polishes and delivers a transcript. A new cloud session waits for the close.
+  _closeStreamingProvider(provider, connecting) {
+    if (!this._streamClosing) {
+      // A start still fetching its credential may not have created a socket yet.
+      this._streamClosing = Promise.resolve(connecting)
+        .catch(() => {})
+        .then(() => provider.stop())
+        .catch((error) => {
+          logger.debug("Streaming disconnect error", { error: error.message }, "streaming");
+          return { success: false };
+        })
+        .finally(() => {
+          this._streamClosing = null;
+        });
+    }
+    return this._streamClosing;
+  }
+
   cancelRecording() {
+    const capture = this._capture;
+    const active = !!(
+      capture || this.isRecording || this.isProcessing || this.streamingStartInProgress || this.isStreaming
+    );
+    this._capture = null;
+    capture?.request?.abort();
+    this._stopSilenceDetection();
+    this._speechGate = null;
     if (this._localStreamActive) {
       this._teardownLocalStreamTap();
       window.electronAPI?.parakeetStreamAbort?.();
     }
-    if (this.mediaRecorder && this.mediaRecorder.state === "recording") {
-      this.mediaRecorder.onstop = () => {
-        this.isRecording = false;
-        this.isProcessing = false;
-        this.audioChunks = [];
-        this.recordingStartTime = null;
-        this.onStateChange?.({ isRecording: false, isProcessing: false });
-      };
-
-      this.mediaRecorder.stop();
-
-      if (this.mediaRecorder.stream) {
-        this.mediaRecorder.stream.getTracks().forEach((track) => track.stop());
-      }
-
-      return true;
+    if (this.isStreaming || this.streamingStartInProgress || capture?.provider) {
+      const provider = capture?.provider ?? (this.isStreaming ? this.getStreamingProvider() : null);
+      this.cleanupStreamingAudio();
+      this.cleanupStreamingListeners();
+      if (provider) void this._closeStreamingProvider(provider, capture?.connecting);
     }
-    return false;
+    this.streamingStartInProgress = false;
+    this.stopRequestedDuringStreamingStart = false;
+    if (this.mediaRecorder?.state === "recording") {
+      this.mediaRecorder.stop();
+      this.mediaRecorder.stream?.getTracks().forEach((track) => track.stop());
+    }
+    this.audioChunks = [];
+    this._livePlan = null;
+    this.lastAudioBlob = null;
+    this.lastAudioMetadata = null;
+    this.recordingStartTime = null;
+    this.isRecording = false;
+    this.isProcessing = false;
+    if (active) this.onStateChange?.({ isRecording: false, isProcessing: false, isStreaming: false });
+    return active;
   }
 
   cancelProcessing() {
-    if (this.isProcessing) {
-      this.isProcessing = false;
-      this.onStateChange?.({ isRecording: false, isProcessing: false });
-      return true;
-    }
-    return false;
+    return this.isProcessing && this.cancelRecording();
   }
 
   async processAudio(audioBlob, metadata = {}) {
+    const capture = (this._capture ??= {});
+    const current = () => capture === this._capture && this.isProcessing;
     const pipelineStart = performance.now();
 
     // Skip transcription when the capture holds no speech: silence, or room
@@ -866,7 +918,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           // Silence and an empty polish result are verdicts, not failures.
           // (The engines wrap messages, e.g. "Parakeet failed: No text transcribed".)
           const verdict = /No audio detected|No text transcribed/.test(error.message || "");
-          if (!metadata.streamedDraft || !this.isProcessing || verdict) throw error;
+          if (!metadata.streamedDraft || !current() || verdict) throw error;
           logger.warn(
             "Final pass failed, using the live streamed draft",
             { error: error.message, streamModel: metadata.streamModel },
@@ -890,9 +942,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         result = await this.processWithOpenAIAPI(audioBlob, metadata);
       }
 
-      if (!this.isProcessing) {
-        return;
-      }
+      if (!current()) return;
 
       // Whatever still got through with nobody talking ("…", "[BLANK_AUDIO]",
       // "字幕由Amara.org社区提供") is not what the user said: type nothing.
@@ -943,6 +993,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
       logger.info("Pipeline timing", timingData, "performance");
     } catch (error) {
+      if (!current()) return;
       const errorAtMs = Math.round(performance.now() - pipelineStart);
 
       logger.error(
@@ -970,7 +1021,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         }
       }
     } finally {
-      if (this.isProcessing) {
+      if (current()) {
         this.isProcessing = false;
         this.onStateChange?.({ isRecording: false, isProcessing: false });
       }
@@ -978,12 +1029,17 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   async processWithLocalWhisper(audioBlob, model = "base", metadata = {}) {
+    const capture = this._capture;
     const timings = {};
 
     try {
       // Send original audio to main process - FFmpeg in main process handles conversion
       // (renderer-side AudioContext conversion was unreliable with WebM/Opus format)
-      const arrayBuffer = await audioBlob.arrayBuffer();
+      // Dictionary IPC and reading the captured audio are independent.
+      const [arrayBuffer, dictionaryPrompt] = await Promise.all([
+        audioBlob.arrayBuffer(),
+        this.getPackEnhancedDictionaryPrompt(),
+      ]);
       const language = getBaseLanguageCode(getSettings().preferredLanguage);
       const options = { model };
       if (language) {
@@ -994,7 +1050,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // Auto mode an English prompt can hijack the decode of Chinese speech
       // into English; that is caught below and redone without the prompt,
       // and hints stay off until the next non-CJK dictation (auto-hints.ts).
-      const dictionaryPrompt = await this.getPackEnhancedDictionaryPrompt();
       const sendHints = shouldSendHints({
         hasPrompt: Boolean(dictionaryPrompt),
         language,
@@ -1013,8 +1068,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         "performance"
       );
 
+      if (capture !== this._capture) return;
       const transcriptionStart = performance.now();
       let result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
+      if (capture !== this._capture) return;
       if (!language && result.success) {
         const hijacked = sendHints && isHintHijack(result);
         autoHintsSuppressed = nextAutoHintsSuppressed(autoHintsSuppressed, {
@@ -1034,9 +1091,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           if (retry?.success) result = retry;
         }
       }
-      timings.transcriptionProcessingDurationMs = Math.round(
-        performance.now() - transcriptionStart
-      );
+      timings.sttEnd = performance.now();
+      timings.transcriptionProcessingDurationMs = Math.round(timings.sttEnd - transcriptionStart);
 
       logger.debug(
         "Local transcription complete",
@@ -1047,6 +1103,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         "performance"
       );
 
+      if (capture !== this._capture) return;
       if (result.success && result.text) {
         // Settle Simplified vs Traditional before anything else reads the
         // transcript: whisper picks a language, not a script, and leaks
@@ -1054,9 +1111,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         // Doing it here keeps rawText, the polish input and the pasted text
         // in agreement.
         const rawText = this.normalizeSttScript(result.text);
-        const reasoningStart = performance.now();
-        const text = await this.processTranscription(rawText, "local");
-        timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
+        const text = await this.processTranscription(rawText, "local", timings);
 
         if (text !== null && text !== undefined) {
           return {
@@ -1077,6 +1132,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         throw new Error(result.message || result.error || "Local Whisper transcription failed");
       }
     } catch (error) {
+      if (capture !== this._capture) return;
       if (error.message === "No audio detected") {
         throw error;
       }
@@ -1100,6 +1156,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   async processWithLocalParakeet(audioBlob, model = "parakeet-tdt-0.6b-v3", metadata = {}) {
+    const capture = this._capture;
     const timings = {};
 
     try {
@@ -1120,11 +1177,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         "performance"
       );
 
+      if (capture !== this._capture) return;
       const transcriptionStart = performance.now();
       const result = await window.electronAPI.transcribeLocalParakeet(arrayBuffer, options);
-      timings.transcriptionProcessingDurationMs = Math.round(
-        performance.now() - transcriptionStart
-      );
+      timings.sttEnd = performance.now();
+      timings.transcriptionProcessingDurationMs = Math.round(timings.sttEnd - transcriptionStart);
 
       logger.debug(
         "Parakeet transcription complete",
@@ -1135,11 +1192,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         "performance"
       );
 
+      if (capture !== this._capture) return;
       if (result.success && result.text) {
         const rawText = this.normalizeSttScript(result.text);
-        const reasoningStart = performance.now();
-        const text = await this.processTranscription(rawText, "local-parakeet");
-        timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
+        const text = await this.processTranscription(rawText, "local-parakeet", timings);
 
         if (text !== null && text !== undefined) {
           return {
@@ -1158,6 +1214,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         throw new Error(result.message || result.error || "Parakeet transcription failed");
       }
     } catch (error) {
+      if (capture !== this._capture) return;
       if (error.message === "No audio detected") {
         throw error;
       }
@@ -1417,11 +1474,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
   /** Wrap a streamed-and-committed transcript in the shape batch decodes return. */
   async processStreamedLocalResult(text) {
-    const timings = { transcriptionProcessingDurationMs: 0 };
+    const timings = { transcriptionProcessingDurationMs: 0, sttEnd: performance.now() };
     const rawText = this.normalizeSttScript(text);
-    const reasoningStart = performance.now();
-    const polished = await this.processTranscription(rawText, "local-parakeet-streaming");
-    timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
+    const polished = await this.processTranscription(rawText, "local-parakeet-streaming", timings);
     return {
       success: true,
       text: polished || rawText,
@@ -1449,9 +1504,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     );
   }
 
-  async processTranscription(text, source) {
+  async processTranscription(text, source, timings = {}) {
+    const capture = this._capture;
     const remembered = await this.applyMemoryReplacements(text);
-    const result = await this._cleanupTranscription(remembered, source);
+    if (capture !== this._capture) return;
+    const result = await this._cleanupTranscription(remembered, source, timings);
     // Deterministic punctuation pass: Chinese output gets real full-width
     // 。，？！：； with a trailing space. No-op for non-CJK text, so English is
     // untouched. Costs the model nothing (pure string transform on the output).
@@ -1481,7 +1538,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
   }
 
-  async _cleanupTranscription(text, source) {
+  async _cleanupTranscription(text, source, timings) {
+    const capture = this._capture;
     const normalizedText = typeof text === "string" ? text.trim() : "";
 
     if (!normalizedText) {
@@ -1531,6 +1589,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
 
     const useReasoning = await this.isReasoningAvailable();
+    if (capture !== this._capture) return;
 
     logger.logReasoning("REASONING_CHECK", {
       useReasoning,
@@ -1547,10 +1606,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           provider: reasoningProvider,
         });
 
-        const result = await this.processWithReasoningModel(
-          normalizedText,
-          reasoningModel,
-          agentName
+        const result = await timePolish(timings, () =>
+          this.processWithReasoningModel(normalizedText, reasoningModel, agentName)
         );
 
         // Last line of defense: a small model sometimes pastes its own
@@ -1743,6 +1800,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   async processWithOpenWhisprCloud(audioBlob, metadata = {}) {
+    const capture = this._capture;
     if (!navigator.onLine) {
       const err = new Error("You're offline. Cloud transcription requires an internet connection.");
       err.code = "OFFLINE";
@@ -1753,7 +1811,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const settings = getSettings();
     const language = getBaseLanguageCode(settings.preferredLanguage);
 
-    const arrayBuffer = await audioBlob.arrayBuffer();
+    const [arrayBuffer, dictionaryPrompt] = await Promise.all([
+      audioBlob.arrayBuffer(),
+      this.getPackEnhancedDictionaryPrompt(),
+    ]);
     const audioSizeBytes = audioBlob.size;
     const audioFormat = audioBlob.type;
     const opts = {};
@@ -1763,12 +1824,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       opts.sendLogs = "false";
     }
 
-    const dictionaryPrompt = await this.getPackEnhancedDictionaryPrompt();
     if (dictionaryPrompt) opts.prompt = dictionaryPrompt;
 
     // Use withSessionRefresh to handle AUTH_EXPIRED automatically
     const transcriptionStart = performance.now();
     const result = await withSessionRefresh(async () => {
+      if (capture !== this._capture) return;
       const res = await window.electronAPI.cloudTranscribe(arrayBuffer, opts);
       if (!res.success) {
         const err = new Error(res.error || "Cloud transcription failed");
@@ -1777,40 +1838,44 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       }
       return res;
     });
-    timings.transcriptionProcessingDurationMs = Math.round(performance.now() - transcriptionStart);
+    timings.sttEnd = performance.now();
+    timings.transcriptionProcessingDurationMs = Math.round(timings.sttEnd - transcriptionStart);
 
     // Process with reasoning if enabled
+    if (capture !== this._capture) return;
     const rawText = this.normalizeSttScript(result.text);
     let processedText = rawText;
     if (settings.useReasoningModel && processedText && !this.skipReasoning) {
-      const reasoningStart = performance.now();
       const agentName = localStorage.getItem("agentName") || null;
       const cloudReasoningMode = settings.cloudReasoningMode || "openwhispr";
 
       if (cloudReasoningMode === "openwhispr") {
-        const reasonResult = await withSessionRefresh(async () => {
-          const res = await window.electronAPI.cloudReason(processedText, {
-            agentName,
-            customDictionary: settings.customDictionary,
-            customPrompt: this.getCustomPrompt(),
-            language: settings.preferredLanguage || "auto",
-            locale: settings.uiLanguage || "en",
-            sttProvider: result.sttProvider,
-            sttModel: result.sttModel,
-            sttProcessingMs: result.sttProcessingMs,
-            sttWordCount: result.sttWordCount,
-            sttLanguage: result.sttLanguage,
-            audioDurationMs: result.audioDurationMs,
-            audioSizeBytes,
-            audioFormat,
-          });
-          if (!res.success) {
-            const err = new Error(res.error || "Cloud reasoning failed");
-            err.code = res.code;
-            throw err;
-          }
-          return res;
-        });
+        const reasonResult = await timePolish(timings, () =>
+          withSessionRefresh(async () => {
+            if (capture !== this._capture) return;
+            const res = await window.electronAPI.cloudReason(processedText, {
+              agentName,
+              customDictionary: settings.customDictionary,
+              customPrompt: this.getCustomPrompt(),
+              language: settings.preferredLanguage || "auto",
+              locale: settings.uiLanguage || "en",
+              sttProvider: result.sttProvider,
+              sttModel: result.sttModel,
+              sttProcessingMs: result.sttProcessingMs,
+              sttWordCount: result.sttWordCount,
+              sttLanguage: result.sttLanguage,
+              audioDurationMs: result.audioDurationMs,
+              audioSizeBytes,
+              audioFormat,
+            });
+            if (!res.success) {
+              const err = new Error(res.error || "Cloud reasoning failed");
+              err.code = res.code;
+              throw err;
+            }
+            return res;
+          })
+        );
 
         if (reasonResult.success) {
           processedText = reasonResult.text;
@@ -1818,10 +1883,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       } else {
         const effectiveModel = getEffectiveReasoningModel();
         if (effectiveModel) {
-          const result = await this.processWithReasoningModel(
-            processedText,
-            effectiveModel,
-            agentName
+          const result = await timePolish(timings, () =>
+            this.processWithReasoningModel(processedText, effectiveModel, agentName)
           );
           // Same guard as the local-STT path: this branch used to paste
           // whatever the model returned.
@@ -1835,7 +1898,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           }
         }
       }
-      timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
     }
 
     return {
@@ -1870,6 +1932,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   async processWithOpenAIAPI(audioBlob, metadata = {}) {
+    const capture = this._capture;
     const timings = {};
     const apiSettings = getSettings();
     const language = getBaseLanguageCode(apiSettings.preferredLanguage);
@@ -1915,9 +1978,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         "transcription"
       );
 
-      const [apiKey, optimizedAudio] = await Promise.all([
+      const [apiKey, optimizedAudio, prompt] = await Promise.all([
         this.getAPIKey(),
         shouldOptimize ? this.optimizeAudio(audioBlob) : Promise.resolve(audioBlob),
+        this.getPackEnhancedDictionaryPrompt(),
       ]);
 
       const formData = new FormData();
@@ -1957,7 +2021,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // Groq Whisper API limits prompt to 896 chars; OpenAI ~900 chars.
       // Truncate at last comma boundary so we never send a partial word.
       const MAX_PROMPT_CHARS = provider === "groq" ? 896 : 900;
-      let dictionaryPrompt = await this.getPackEnhancedDictionaryPrompt();
+      let dictionaryPrompt = prompt;
       if (dictionaryPrompt) {
         if (dictionaryPrompt.length > MAX_PROMPT_CHARS) {
           const originalLength = dictionaryPrompt.length;
@@ -2008,17 +2072,18 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           }
         }
 
+        if (capture !== this._capture) return;
         const result = await window.electronAPI.proxyMistralTranscription(proxyData);
         const proxyText = result?.text;
 
         if (proxyText && proxyText.trim().length > 0) {
-          timings.transcriptionProcessingDurationMs = Math.round(performance.now() - apiCallStart);
+          timings.sttEnd = performance.now();
+          timings.transcriptionProcessingDurationMs = Math.round(timings.sttEnd - apiCallStart);
           const rawText = this.normalizeSttScript(proxyText);
-          const reasoningStart = performance.now();
-          const text = await this.processTranscription(rawText, "mistral");
-          timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
+          if (capture !== this._capture) return;
+          const text = await this.processTranscription(rawText, "mistral", timings);
 
-          const source = (await this.isReasoningAvailable()) ? "mistral-reasoned" : "mistral";
+          const source = timings.polishEnd != null ? "mistral-reasoned" : "mistral";
           return { success: true, text, rawText, source, timings };
         }
 
@@ -2061,7 +2126,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         "transcription"
       );
 
+      if (capture !== this._capture) return;
+      const request = new AbortController();
+      if (capture) capture.request = request;
       const response = await fetch(endpoint, {
+        signal: request.signal,
         method: "POST",
         headers,
         body: formData,
@@ -2147,14 +2216,14 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
       // Check for text - handle both empty string and missing field
       if (result.text && result.text.trim().length > 0) {
-        timings.transcriptionProcessingDurationMs = Math.round(performance.now() - apiCallStart);
+        timings.sttEnd = performance.now();
+        timings.transcriptionProcessingDurationMs = Math.round(timings.sttEnd - apiCallStart);
         const rawText = this.normalizeSttScript(result.text);
 
-        const reasoningStart = performance.now();
-        const text = await this.processTranscription(rawText, "openai");
-        timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
+        if (capture !== this._capture) return;
+        const text = await this.processTranscription(rawText, "openai", timings);
 
-        const source = (await this.isReasoningAvailable()) ? "openai-reasoned" : "openai";
+        const source = timings.polishEnd != null ? "openai-reasoned" : "openai";
         logger.debug(
           "Transcription successful",
           {
@@ -2197,6 +2266,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         );
       }
     } catch (error) {
+      if (capture !== this._capture) return;
       const isOpenAIMode = !getSettings().useLocalWhisper;
 
       if (allowLocalFallback && isOpenAIMode) {
@@ -2210,12 +2280,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           const result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
 
           if (result.success && result.text) {
-            const text = await this.processTranscription(
-              this.normalizeSttScript(result.text),
-              "local-fallback"
-            );
+            if (capture !== this._capture) return;
+            const fallbackTimings = { sttEnd: performance.now() };
+            const rawText = this.normalizeSttScript(result.text);
+            const text = await this.processTranscription(rawText, "local-fallback", fallbackTimings);
             if (text) {
-              return { success: true, text, source: "local-fallback" };
+              return { success: true, text, rawText, source: "local-fallback", timings: fallbackTimings };
             }
           }
           throw error;
@@ -2394,18 +2464,22 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
   async safePaste(text, options = {}) {
     try {
-      await window.electronAPI.pasteText(text, options);
-      return true;
-    } catch (error) {
-      const message =
-        error?.message ??
-        (typeof error?.toString === "function" ? error.toString() : String(error));
-      this.onError?.({
-        title: "Paste Error",
-        description: `Failed to paste text. Please check accessibility permissions. ${message}`,
-      });
+      // Older bridges return void on success. Never promote a negative acknowledgement.
+      const result = await window.electronAPI.pasteText(text, options);
+      return result !== false && result?.success !== false;
+    } catch {
+      // The caller owns a single actionable notice with the original text.
       return false;
     }
+  }
+
+  // Transfer ownership before any paste or IPC await: another recording may
+  // start while a previous, already delivered dictation is saving to history.
+  takeCapturedAudio() {
+    const audio = { blob: this.lastAudioBlob, metadata: this.lastAudioMetadata };
+    this.lastAudioBlob = null;
+    this.lastAudioMetadata = null;
+    return audio;
   }
 
   /**
@@ -2413,11 +2487,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
    * @returns {Promise<{success: boolean, id: number|null}>} the upstream row id
    *   when one was written — History entries keep it as the link to the audio.
    */
-  async saveTranscription(text, rawText = null) {
+  async saveTranscription(text, rawText = null, audio = this.takeCapturedAudio()) {
     if (!getSettings().dataRetentionEnabled) {
       logger.debug("Skipping transcription save — data retention disabled", {}, "audio");
-      this.lastAudioBlob = null;
-      this.lastAudioMetadata = null;
       return { success: true, id: null };
     }
 
@@ -2425,20 +2497,18 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       const result = await window.electronAPI.saveTranscription(text, rawText);
 
       // Save audio if we have a captured blob and the transcription was saved successfully
-      if (result?.id && this.lastAudioBlob) {
+      if (result?.id && audio.blob && getSettings().dataRetentionEnabled) {
         try {
-          const arrayBuffer = await this.lastAudioBlob.arrayBuffer();
+          const arrayBuffer = await audio.blob.arrayBuffer();
           await window.electronAPI.saveTranscriptionAudio(
             result.id,
             arrayBuffer,
-            this.lastAudioMetadata
+            audio.metadata
           );
         } catch (audioErr) {
           // Non-blocking: transcription is saved even if audio save fails
           logger.warn("Failed to save transcription audio", { error: audioErr.message }, "audio");
         }
-        this.lastAudioBlob = null;
-        this.lastAudioMetadata = null;
       }
 
       return { success: true, id: Number.isInteger(result?.id) ? result.id : null };
@@ -2448,10 +2518,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   async saveFailedTranscription(errorMessage, metadata = {}) {
+    const audio = this.takeCapturedAudio();
     if (!getSettings().dataRetentionEnabled) {
       logger.debug("Skipping failed transcription save — data retention disabled", {}, "audio");
-      this.lastAudioBlob = null;
-      this.lastAudioMetadata = null;
       return;
     }
 
@@ -2461,12 +2530,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         errorMessage,
       });
 
-      if (result?.id && this.lastAudioBlob) {
+      if (result?.id && audio.blob && getSettings().dataRetentionEnabled) {
         try {
           const durationMs = metadata?.durationSeconds
             ? Math.round(metadata.durationSeconds * 1000)
             : null;
-          const arrayBuffer = await this.lastAudioBlob.arrayBuffer();
+          const arrayBuffer = await audio.blob.arrayBuffer();
           await window.electronAPI.saveTranscriptionAudio(result.id, arrayBuffer, {
             durationMs,
             provider: null,
@@ -2481,8 +2550,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             "audio"
           );
         }
-        this.lastAudioBlob = null;
-        this.lastAudioMetadata = null;
       }
     } catch (error) {
       logger.error(
@@ -2633,25 +2700,28 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   async startStreamingRecording() {
+    if (this.streamingStartInProgress || this.isRecording || this.isStreaming || this.isProcessing) {
+      return false;
+    }
+    const capture = (this._capture = {});
+    this.streamingStartInProgress = true;
     try {
-      if (this.streamingStartInProgress) {
-        return false;
-      }
-      this.streamingStartInProgress = true;
-
-      if (this.isRecording || this.isStreaming || this.isProcessing) {
-        this.streamingStartInProgress = false;
-        return false;
-      }
-
+      if (this._streamClosing) await this._streamClosing;
+      if (capture !== this._capture) return false;
       this.stopRequestedDuringStreamingStart = false;
 
       const t0 = performance.now();
       const constraints = await this.getAudioConstraints();
+      if (capture !== this._capture) return false;
       const tConstraints = performance.now();
 
       // 1. Get mic stream (can take 10-15s on cold macOS mic driver)
       const stream = await this._openMicStream(constraints);
+      if (capture !== this._capture) {
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
+      this.streamingStream = stream;
       const tMedia = performance.now();
 
       const audioTrack = stream.getAudioTracks()[0];
@@ -2674,7 +2744,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         this.streamingFallbackChunks = [];
         this.streamingFallbackRecorder = new MediaRecorder(stream);
         this.streamingFallbackRecorder.ondataavailable = (e) => {
-          if (e.data.size > 0) this.streamingFallbackChunks.push(e.data);
+          if (capture === this._capture && e.data.size > 0) this.streamingFallbackChunks.push(e.data);
         };
         this.streamingFallbackRecorder.start();
       } catch (e) {
@@ -2685,20 +2755,21 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // 2. Set up audio pipeline so frames flow the instant WebSocket is ready.
       //    Frames sent before WebSocket connects are silently dropped by sendAudio().
       const audioContext = await this.getOrCreateAudioContext();
+      if (capture !== this._capture) return false;
       this.streamingAudioContext = audioContext;
       this.streamingSource = audioContext.createMediaStreamSource(stream);
-      this.streamingStream = stream;
 
       if (!this.workletModuleLoaded) {
         await audioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
+        if (capture !== this._capture) return false;
         this.workletModuleLoaded = true;
       }
 
       this.streamingProcessor = new AudioWorkletNode(audioContext, "pcm-streaming-processor");
-      const provider = this.getStreamingProvider();
+      const provider = (capture.provider = this.getStreamingProvider());
 
       this.streamingProcessor.port.onmessage = (event) => {
-        if (!this.isStreaming) return;
+        if (capture !== this._capture || !this.isStreaming) return;
         provider.send(event.data);
       };
 
@@ -2721,11 +2792,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       this.streamingTextDebounce = null;
 
       const partialCleanup = provider.onPartial((text) => {
+        if (capture !== this._capture) return;
         this.streamingPartialText = text;
         this.onPartialTranscript?.(text);
       });
 
       const finalCleanup = provider.onFinal((text) => {
+        if (capture !== this._capture) return;
         // text = accumulated final text from streaming provider.
         // Extract just the new segment (delta from previous accumulated final).
         const prevLen = this.streamingFinalText.length;
@@ -2738,6 +2811,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       });
 
       const errorCleanup = provider.onError((error) => {
+        if (capture !== this._capture) return;
         logger.error("Streaming provider error", { error }, "streaming");
         this.onError?.({
           title: "Streaming Error",
@@ -2756,6 +2830,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       });
 
       const sessionEndCleanup = provider.onSessionEnd((data) => {
+        if (capture !== this._capture) return;
         logger.debug("Streaming session ended", data, "streaming");
         if (data.text) {
           this.streamingFinalText = data.text;
@@ -2770,18 +2845,21 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // 4. Connect WebSocket — audio is already flowing from the pipeline above,
       //    so Deepgram receives data immediately (no idle timeout).
       const result = await withSessionRefresh(async () => {
+        if (capture !== this._capture) return;
         const {
           preferredLanguage: preferredLang,
           cloudTranscriptionModel,
           cloudTranscriptionMode,
         } = getSettings();
-        const res = await provider.start({
+        capture.connecting = provider.start({
           sampleRate: 16000,
           language: preferredLang && preferredLang !== "auto" ? preferredLang : undefined,
           keyterms: this.getKeyterms(),
           model: cloudTranscriptionModel,
           mode: cloudTranscriptionMode === "byok" ? "byok" : "openwhispr",
         });
+        const res = await capture.connecting;
+        if (capture !== this._capture) return;
 
         if (!res.success) {
           if (res.code === "NO_API") {
@@ -2793,6 +2871,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         }
         return res;
       });
+      if (capture !== this._capture) return false;
       const tWs = performance.now();
 
       if (result.needsFallback) {
@@ -2800,6 +2879,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         this.recordingStartTime = null;
         this.stopRequestedDuringStreamingStart = false;
         await this.cleanupStreaming();
+        if (capture !== this._capture) return false;
         this.onStateChange?.({ isRecording: false, isProcessing: false, isStreaming: false });
         this.streamingStartInProgress = false;
         logger.debug(
@@ -2832,6 +2912,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       }
       return { success: true, micAcquiredAt: tMedia, micOpenAt: tPipeline };
     } catch (error) {
+      if (capture !== this._capture) return false;
       this.streamingStartInProgress = false;
       this.stopRequestedDuringStreamingStart = false;
       logger.error("Failed to start streaming recording", { error: error.message }, "streaming");
@@ -2855,6 +2936,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       });
 
       await this.cleanupStreaming();
+      if (capture !== this._capture) return false;
       this.isRecording = false;
       this.recordingStartTime = null;
       this.onStateChange?.({ isRecording: false, isProcessing: false, isStreaming: false });
@@ -2869,7 +2951,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       return true;
     }
 
-    if (!this.isStreaming) return false;
+    if (!this.isStreaming || this.isProcessing) return false;
+    const capture = (this._capture ??= {});
+    const provider = (capture.provider ??= this.getStreamingProvider());
+    this.isProcessing = true;
 
     const durationSeconds = this.recordingStartTime
       ? (Date.now() - this.recordingStartTime) / 1000
@@ -2907,13 +2992,16 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     // Stop fallback recorder before stopping media tracks
     let fallbackBlob = null;
     if (this.streamingFallbackRecorder?.state === "recording") {
+      const recorder = this.streamingFallbackRecorder;
       fallbackBlob = await new Promise((resolve) => {
-        this.streamingFallbackRecorder.onstop = () => {
-          const mimeType = this.streamingFallbackRecorder.mimeType || "audio/webm";
+        recorder.onstop = () => {
+          if (capture !== this._capture) return resolve(null);
+          const mimeType = recorder.mimeType || "audio/webm";
           resolve(new Blob(this.streamingFallbackChunks, { type: mimeType }));
         };
-        this.streamingFallbackRecorder.stop();
+        recorder.stop();
       });
+      if (capture !== this._capture) return false;
     }
     if (fallbackBlob) {
       this.lastAudioBlob = fallbackBlob;
@@ -2932,37 +3020,31 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     //    40ms is enough for the AudioWorklet flush → IPC → WebSocket send chain.
     //    (Previously 120ms — shaved 80ms.)
     await new Promise((resolve) => setTimeout(resolve, 40));
+    if (capture !== this._capture) return false;
     this.isStreaming = false;
 
-    // 4. Finalize tells the provider to process any buffered audio and send final results.
-    //    Wait for the actual final transcript callback instead of a fixed delay.
-    //    Safety timeout at 150ms (previously 300ms) in case the callback never fires.
-    const provider = this.getStreamingProvider();
-    const textBefore = this.streamingFinalText;
-    provider.finalize?.();
-    await new Promise((resolve) => {
-      const safetyTimeout = setTimeout(resolve, 150);
-      // If we already have text and finalize produces no new text, resolve early.
-      // If new text arrives via onFinalTranscript, it updates streamingFinalText
-      // and the 150ms safety will catch it. For providers that support it,
-      // we can also listen for the finalize response directly.
-      if (textBefore) {
-        // We already have accumulated text — give finalize a shorter window
-        // to produce any additional content. Most of the time the streaming
-        // finals have already arrived during recording.
-        clearTimeout(safetyTimeout);
-        setTimeout(resolve, 60);
-      }
-    });
+    // OpenAI Realtime has no separate finalize message: disconnect itself
+    // commits the last buffer and waits for pending turns. Don't delay sending
+    // that commit. Deepgram/AssemblyAI still need their endpoint grace period.
+    if (provider.finalize) {
+      const waitMs = this.streamingFinalText ? 60 : 150;
+      provider.finalize();
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
     const tForceEndpoint = performance.now();
 
-    const stopResult = await provider.stop().catch((e) => {
-      logger.debug("Streaming disconnect error", { error: e.message }, "streaming");
-      return { success: false };
-    });
+    if (capture !== this._capture) return false;
+    const stopResult = await this._closeStreamingProvider(provider);
+    if (capture !== this._capture) return false;
+    capture.provider = null;
     const tTerminate = performance.now();
 
+    let timings = { sttEnd: tTerminate };
     finalText = this.streamingFinalText || "";
+    // The final IPC callback may still be queued behind the stop reply.
+    if (!provider.finalize && stopResult?.text?.startsWith(finalText)) {
+      finalText = stopResult.text;
+    }
 
     if (!finalText && this.streamingPartialText) {
       finalText = this.streamingPartialText;
@@ -3004,38 +3086,42 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const streamingSttLanguage = getBaseLanguageCode(stSettings.preferredLanguage) || undefined;
     const streamingSttWordCount = finalText ? finalText.split(/\s+/).filter(Boolean).length : 0;
 
+    let rawText = finalText;
     let usedCloudReasoning = false;
     if (stSettings.useReasoningModel && finalText && !this.skipReasoning) {
-      const reasoningStart = performance.now();
       const agentName = localStorage.getItem("agentName") || null;
       const cloudReasoningMode = stSettings.cloudReasoningMode || "openwhispr";
 
       try {
         if (cloudReasoningMode === "openwhispr") {
-          const reasonResult = await withSessionRefresh(async () => {
-            const res = await window.electronAPI.cloudReason(finalText, {
-              agentName,
-              customDictionary: stSettings.customDictionary,
-              customPrompt: this.getCustomPrompt(),
-              language: stSettings.preferredLanguage || "auto",
-              locale: stSettings.uiLanguage || "en",
-              sttProvider: this.getStreamingProviderName(),
-              sttModel: streamingSttModel,
-              sttProcessingMs: streamingSttProcessingMs,
-              sttWordCount: streamingSttWordCount,
-              sttLanguage: streamingSttLanguage,
-              audioDurationMs: durationSeconds ? Math.round(durationSeconds * 1000) : undefined,
-              audioSizeBytes: streamingAudioBytesSent || undefined,
-              audioFormat: "linear16",
-            });
-            if (!res.success) {
-              const err = new Error(res.error || "Cloud reasoning failed");
-              err.code = res.code;
-              throw err;
-            }
-            return res;
-          });
+          const reasonResult = await timePolish(timings, () =>
+            withSessionRefresh(async () => {
+              if (capture !== this._capture) return;
+              const res = await window.electronAPI.cloudReason(finalText, {
+                agentName,
+                customDictionary: stSettings.customDictionary,
+                customPrompt: this.getCustomPrompt(),
+                language: stSettings.preferredLanguage || "auto",
+                locale: stSettings.uiLanguage || "en",
+                sttProvider: this.getStreamingProviderName(),
+                sttModel: streamingSttModel,
+                sttProcessingMs: streamingSttProcessingMs,
+                sttWordCount: streamingSttWordCount,
+                sttLanguage: streamingSttLanguage,
+                audioDurationMs: durationSeconds ? Math.round(durationSeconds * 1000) : undefined,
+                audioSizeBytes: streamingAudioBytesSent || undefined,
+                audioFormat: "linear16",
+              });
+              if (!res.success) {
+                const err = new Error(res.error || "Cloud reasoning failed");
+                err.code = res.code;
+                throw err;
+              }
+              return res;
+            })
+          );
 
+          if (capture !== this._capture) return false;
           if (reasonResult.success && reasonResult.text) {
             finalText = reasonResult.text;
           }
@@ -3044,7 +3130,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           logger.info(
             "Streaming reasoning complete",
             {
-              reasoningDurationMs: Math.round(performance.now() - reasoningStart),
+              reasoningDurationMs: timings.reasoningProcessingDurationMs,
               model: reasonResult.model,
             },
             "streaming"
@@ -3052,10 +3138,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         } else {
           const effectiveModel = getEffectiveReasoningModel();
           if (effectiveModel) {
-            const result = await this.processWithReasoningModel(
-              finalText,
-              effectiveModel,
-              agentName
+            const result = await timePolish(timings, () =>
+              this.processWithReasoningModel(finalText, effectiveModel, agentName)
             );
             // Same guard as the batch path: streamed dictation must not be
             // the one surface where a translation or emote slips through.
@@ -3069,7 +3153,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             }
             logger.info(
               "Streaming BYOK reasoning complete",
-              { reasoningDurationMs: Math.round(performance.now() - reasoningStart) },
+              { reasoningDurationMs: timings.reasoningProcessingDurationMs },
               "streaming"
             );
           }
@@ -3085,6 +3169,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     // If streaming produced no text, fall back to batch transcription
     // (batch fallback records usage server-side via /api/transcribe)
+    if (capture !== this._capture) return false;
     let usedBatchFallback = false;
     if (!finalText && durationSeconds > 2 && fallbackBlob?.size > 0) {
       logger.info(
@@ -3098,6 +3183,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         });
         if (batchResult?.text) {
           finalText = batchResult.text;
+          rawText = batchResult.rawText ?? finalText;
+          timings = batchResult.timings;
           usedBatchFallback = true;
           logger.info("Batch fallback succeeded", { textLength: finalText.length }, "streaming");
         }
@@ -3106,6 +3193,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       }
     }
 
+    if (capture !== this._capture) return false;
     if (finalText) {
       const tBeforePaste = performance.now();
       const clientTotalMs = Math.round(tBeforePaste - t0);
@@ -3119,7 +3207,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       this.onTranscriptionComplete?.({
         success: true,
         text: finalText,
-        rawText: finalText,
+        rawText,
+        timings,
         source: `${this.getStreamingProviderName()}-streaming`,
       });
 
@@ -3220,7 +3309,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   cleanupStreamingListeners() {
-    for (const cleanup of this.streamingCleanupFns) {
+    for (const cleanup of this.streamingCleanupFns ?? []) {
       try {
         cleanup?.();
       } catch (e) {
@@ -3243,14 +3332,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   cleanup() {
     this._localTapCtxPromise?.then((ctx) => ctx.close()).catch(() => {});
     this._localTapCtxPromise = null;
-    this.lastAudioBlob = null;
-    this.lastAudioMetadata = null;
-    if (this.isStreaming) {
-      this.cleanupStreaming();
-    }
-    if (this.mediaRecorder?.state === "recording") {
-      this.stopRecording();
-    }
+    this.cancelRecording();
     if (this.persistentAudioContext && this.persistentAudioContext.state !== "closed") {
       this.persistentAudioContext.close().catch(() => {});
       this.persistentAudioContext = null;
@@ -3260,11 +3342,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       URL.revokeObjectURL(this.workletBlobUrl);
       this.workletBlobUrl = null;
     }
-    try {
-      this.getStreamingProvider().stop?.();
-    } catch (e) {
-      // Ignore errors during cleanup (page may be unloading)
-    }
+    if (!this._streamClosing) void this._closeStreamingProvider(this.getStreamingProvider());
     this.onStateChange = null;
     this.onError = null;
     this.onTranscriptionComplete = null;
