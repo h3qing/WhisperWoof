@@ -12,7 +12,7 @@ const {
   sourcesToRotate,
   meetingConnectOptions,
   rotateMeetingStreams,
-  meetingTranscriptText,
+  finishMeetingStreams,
 } = require("../../../helpers/meetingSessionRotation");
 
 const MIN = 60 * 1000;
@@ -265,23 +265,42 @@ describe("rotateMeetingStreams", () => {
   });
 });
 
-describe("meetingTranscriptText", () => {
-  const session = (text: string) => ({ getFullTranscript: () => text });
-
-  it("puts each source's rotated-out sessions before the one open at the end", () => {
-    const retired = {
-      mic: [session("mic 0-25"), session("mic 25-50")],
-      system: [session("sys 0-25")],
-    };
-    const results = [{ text: "mic 50-60" }, { text: "sys 25-60" }];
-    expect(meetingTranscriptText(retired, results)).toBe(
-      "mic 0-25 mic 25-50 mic 50-60 sys 0-25 sys 25-60"
-    );
+describe("finishMeetingStreams", () => {
+  const session = (text: string, timestamp: number) => ({
+    completedSegments: [{ text, timestamp }],
+    disconnect: vi.fn(async () => {}),
   });
 
-  it("matches the old mic-then-system text when nothing was rotated", () => {
+  it("interleaves final lines by speech time across live and rotated sessions", async () => {
+    const retired = {
+      mic: [session("mic 0-25", 1), session("mic 25-50", 3)],
+      system: [session("sys 0-25", 2)],
+    };
+    const live = { mic: session("mic 50-60", 5), system: session("sys 25-60", 4) };
+    const result = await finishMeetingStreams(retired, live);
+    expect(result.transcript).toBe("mic 0-25 sys 0-25 mic 25-50 sys 25-60 mic 50-60");
+    expect(result.incomplete).toBe(false);
+    expect(result.segments[1]).toEqual({ text: "sys 0-25", timestamp: 2, source: "system" });
+  });
+
+  it("handles mic-only and empty meetings", async () => {
     const retired = { mic: [], system: [] };
-    expect(meetingTranscriptText(retired, [{ text: "hello" }, { text: "" }])).toBe("hello");
-    expect(meetingTranscriptText(retired, [{ text: "" }, { text: "" }])).toBe("");
+    expect((await finishMeetingStreams(retired, { mic: session("hello", 1) })).transcript).toBe(
+      "hello"
+    );
+    expect((await finishMeetingStreams(retired, {})).transcript).toBe("");
+  });
+
+  it("waits for a rotated stream's final words and keeps text if the active stream fails", async () => {
+    const old = session("early", 1);
+    old.disconnect.mockImplementation(async () => {
+      await Promise.resolve();
+      old.completedSegments.push({ text: "committed", timestamp: 2 });
+    });
+    const mic = session("later", 3);
+    mic.disconnect.mockRejectedValue(new Error("connection lost"));
+    const result = await finishMeetingStreams({ mic: [old], system: [] }, { mic });
+    expect(result.transcript).toBe("early committed later");
+    expect(result.incomplete).toBe(true);
   });
 });

@@ -337,6 +337,14 @@
   },
   "hooks": {
     "audioRecording": {
+      "pasteFailed": "Couldn’t paste. Place the cursor and retry.",
+      "copyFailed": "Couldn’t copy text",
+      "saveFailed": "Couldn’t save the note",
+      "retry": "Retry",
+      "copy": "Copy",
+      "copied": "Copied",
+      "pasted": "Pasted",
+      "autoPasteDisabled": "Transcribed (auto-paste off)",
       "errorTitles": {
         "sessionExpired": "Session Expired",
         "offline": "You're Offline",
@@ -1695,6 +1703,8 @@
       "daysAgo": "{{count}}d"
     },
     "editor": {
+      "saveFailed": "Couldn't save this note. Retry before closing WhisperWoof.",
+      "quitWithoutSaving": "Quit without saving",
       "untitled": "Untitled",
       "noteTitle": "Note title",
       "stop": "Stop",

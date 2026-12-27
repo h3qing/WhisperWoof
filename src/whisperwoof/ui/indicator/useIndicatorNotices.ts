@@ -75,7 +75,9 @@ export function useOverlayNotice({
   const notice = next && canShowNotice(busy) ? next : null;
   const holdNotice = useNoticeClock(notice, dismiss);
   const [lastNotice, setLastNotice] = useState<IndicatorNotice | null>(null);
-  const forget = busy.livePanel || busy.starting || busy.hidden;
+  // Never keep a dismissed recovery action (and its full transcript) in a stale frame.
+  const forget = busy.livePanel || busy.starting || busy.hidden || !holdingLastFrame ||
+    (!notice && lastNotice?.tone === 'error' && !!lastNotice.actions?.length);
   if (notice && notice !== lastNotice) setLastNotice(notice);
   if (!notice && lastNotice && forget) setLastNotice(null);
   const shownNotice = pickShownNotice({ notice, lastNotice, holdingLastFrame, forget });

@@ -1,6 +1,6 @@
 {
   "name": "whisperwoof",
-  "version": "2.8.4",
+  "version": "2.8.6",
   "description": "Voice-first personal automation — transcribe, polish, route, and store. Fork of OpenWhispr.",
   "main": "main.js",
   "private": true,
@@ -85,6 +85,7 @@
   },
   "license": "MIT",
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@electron/notarize": "^3.0.1",
     "@eslint/js": "^9.25.0",
     "@tailwindcss/vite": "^4.1.10",
@@ -106,7 +107,8 @@
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.20.0",
     "vite": "^6.3.5",
-    "vitest": "^4.1.1"
+    "vitest": "^4.1.1",
+    "yaml": "2.8.2"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.28.0",

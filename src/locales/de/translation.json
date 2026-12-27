@@ -335,6 +335,14 @@
   },
   "hooks": {
     "audioRecording": {
+      "pasteFailed": "Einfügen fehlgeschlagen",
+      "copyFailed": "Kopieren fehlgeschlagen",
+      "saveFailed": "Notiz nicht gespeichert",
+      "retry": "Erneut einfügen",
+      "copy": "Kopieren",
+      "copied": "Kopiert",
+      "pasted": "Eingefügt",
+      "autoPasteDisabled": "Transkribiert (automatisches Einfügen aus)",
       "errorTitles": {
         "sessionExpired": "Sitzung abgelaufen",
         "offline": "Sie sind offline",
@@ -1565,6 +1573,8 @@
       "daysAgo": "vor {{count}}T"
     },
     "editor": {
+      "saveFailed": "Die Notiz konnte nicht gespeichert werden. Versuche es erneut, bevor du WhisperWoof beendest.",
+      "quitWithoutSaving": "Ohne Speichern beenden",
       "untitled": "Unbenannt",
       "noteTitle": "Notiztitel",
       "stop": "Stopp",

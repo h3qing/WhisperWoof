@@ -48,7 +48,18 @@ function pickProcessingVerb() {
   return PROCESSING_VERBS[Math.floor(Math.random() * PROCESSING_VERBS.length)];
 }
 
-const WhisperWoofIndicator = ({ state = 'idle', size = 48, animated = false, speaking = false, recording = false, celebrating = false, heardNothing = false, onCelebrationEnd, lastText = '', mode = 'full', partialTranscript = '', processingPhase = 'transcribing', route = 'paste-at-cursor' }) => {
+// Mount once per recognition run. A new run gets its own label and slow timer.
+function ProcessingLabel({ phase }) {
+  const [verb] = useState(pickProcessingVerb);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 8000);
+    return () => clearTimeout(timer);
+  }, []);
+  return slow ? "Still working…" : phase === "polishing" ? "Polishing…" : verb;
+}
+
+const WhisperWoofIndicator = ({ state = 'idle', speaking = false, recording = false, celebrating = false, heardNothing = false, onCelebrationEnd, lastText = '', mode = 'full', partialTranscript = '', processingPhase = 'transcribing', route = 'paste-at-cursor' }) => {
   const { t } = useTranslation();
   const isSpeaking = speaking;
   const isRecordingSilent = recording && !speaking;
@@ -58,27 +69,6 @@ const WhisperWoofIndicator = ({ state = 'idle', size = 48, animated = false, spe
   const isPuzzled = isIdle && heardNothing;
   const mando = pickMandoAction({ speaking: isSpeaking, recordingSilent: isRecordingSilent, processing: isProcessing, celebrating, heardNothing: isPuzzled });
   const showLiveTranscript = localStorage.getItem("whisperwoof-live-transcript") !== "false";
-
-  // Keep the dog-pun flavor for the transcription phase, switch to a clear
-  // "Polishing…" once the reasoning step starts, and after ~8s surface a
-  // "still working" hint so a slow/cold run is distinguishable from a hang.
-  const [processingSlow, setProcessingSlow] = useState(false);
-  const processingVerbRef = useRef(pickProcessingVerb());
-  useEffect(() => {
-    if (!isProcessing) {
-      setProcessingSlow(false);
-      return;
-    }
-    processingVerbRef.current = pickProcessingVerb();
-    const id = setTimeout(() => setProcessingSlow(true), 8000);
-    return () => clearTimeout(id);
-  }, [isProcessing]);
-
-  const processingLabel = processingSlow
-    ? 'Still working…'
-    : processingPhase === 'polishing'
-      ? 'Polishing…'
-      : processingVerbRef.current;
 
   // Waveform bars — 20 bars with bell-curve heights
   const barCount = 20;
@@ -188,7 +178,7 @@ const WhisperWoofIndicator = ({ state = 'idle', size = 48, animated = false, spe
         ) : isRecordingSilent ? (
           <span style={{ color: 'rgba(232,213,195,0.5)' }}>Waiting for voice...</span>
         ) : isProcessing ? (
-          <span style={{ color: '#A06A3C', animation: 'mandoBreath 1.5s ease-in-out infinite' }}>{processingLabel}</span>
+          <span style={{ color: '#A06A3C', animation: 'mandoBreath 1.5s ease-in-out infinite' }}><ProcessingLabel phase={processingPhase} /></span>
         ) : isPuzzled ? (
           <span style={{ color: 'rgba(232,213,195,0.75)' }}>
             {t('app.live.heardNothingShort', { defaultValue: "Didn't hear anything" })}
@@ -415,8 +405,9 @@ export default function App() {
     if (!noticeShowingRef.current) setWindowInteractivity(false);
   }, [setWindowInteractivity]);
 
-  const { isRecording, isProcessing, completedCount, processingPhase, isSpeaking, partialTranscript, liveSegments, isLiveMode, liveFinalText, liveNotice, dictationRoute, isStarting, heardNothing, toggleListening, cancelRecording, cancelProcessing } =
+  const { isRecording, isProcessing, isDelivering, completedCount, processingPhase, isSpeaking, partialTranscript, liveSegments, isLiveMode, liveFinalText, liveNotice, dictationRoute, isStarting, heardNothing, toggleListening, cancelRecording, cancelProcessing } =
     useAudioRecording(notify, {
+      dismiss,
       onToggle: handleDictationToggle,
     });
   const indicatorMode = localStorage.getItem("indicatorStyle") || "full";
@@ -560,6 +551,7 @@ export default function App() {
       floatingIconAutoHide &&
       !isRecording &&
       !isProcessing &&
+      !isDelivering &&
       !hopShowing &&
       !puzzledShowing &&
       !liveBusy &&
@@ -576,7 +568,7 @@ export default function App() {
 
     prevAutoHideRef.current = floatingIconAutoHide;
     return () => clearTimeout(hideTimeout);
-  }, [isRecording, isProcessing, hopShowing, puzzledShowing, liveBusy, liveModeEnabled, floatingIconAutoHide, hasNotices]);
+  }, [isRecording, isProcessing, isDelivering, hopShowing, puzzledShowing, liveBusy, liveModeEnabled, floatingIconAutoHide, hasNotices]);
 
   const handleClose = () => {
     window.electronAPI.hideWindow();
@@ -813,7 +805,6 @@ export default function App() {
                       celebrating={celebrating}
                       heardNothing={heardNothing}
                       onCelebrationEnd={endCelebration}
-                      animated={isRecording || isProcessing}
                       mode={indicatorMode}
                       partialTranscript={partialTranscript}
                       processingPhase={processingPhase}

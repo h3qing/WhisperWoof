@@ -105,18 +105,25 @@ async function rotateMeetingStreams({
 }
 
 /**
- * The transcript meeting-transcription-stop returns: per source, the sessions
- * rotated out or lost earlier in the meeting, then the one open at the end.
- * @param {{ mic: Object[], system: Object[] }} retired
- * @param {Array<{ text?: string }>} results - [mic, system] disconnect results
+ * Rotation can swap out a stream just before stop. Wait for that stream's
+ * in-flight commit too. Every stream owns its timestamped finals, even when
+ * the window has already closed and no renderer is listening.
  */
-function meetingTranscriptText(retired, results) {
-  return MEETING_SOURCES.flatMap((source, i) => [
-    ...retired[source].map((streaming) => streaming.getFullTranscript()),
-    results[i]?.text,
-  ])
-    .filter(Boolean)
-    .join(" ");
+async function finishMeetingStreams(retired, live) {
+  const tracks = MEETING_SOURCES.flatMap((source) =>
+    [...retired[source], live[source]].filter(Boolean).map((stream) => ({ source, stream }))
+  );
+  const closed = await Promise.allSettled(tracks.map(({ stream }) => stream.disconnect()));
+  const segments = tracks
+    .flatMap(({ source, stream }) => stream.completedSegments.map((line) => ({ ...line, source })))
+    .sort((a, b) => a.timestamp - b.timestamp);
+  return {
+    segments,
+    transcript: segments.map(({ text }) => text).join(" "),
+    incomplete:
+      closed.some((result) => result.status === "rejected") ||
+      tracks.some(({ stream }) => stream.commitFailed),
+  };
 }
 
 module.exports = {
@@ -124,5 +131,5 @@ module.exports = {
   sourcesToRotate,
   meetingConnectOptions,
   rotateMeetingStreams,
-  meetingTranscriptText,
+  finishMeetingStreams,
 };

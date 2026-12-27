@@ -234,3 +234,14 @@ describe('a pointer parked on a notice', () => {
     expect(NOTICE_MS.held).toBeLessThanOrEqual(60000);
   });
 });
+
+it('preserves actionable recovery when other alerts fill the queue', () => {
+  const recovery = notice('recovery', {
+    durationMs: NOTICE_MS.held,
+    tone: 'error',
+    actions: [{ label: 'Retry', onClick: () => {} }],
+  });
+  const next = enqueueNotice([notice('visible'), recovery, notice('tip')], notice('extra'));
+  expect(next.map((n) => n.id)).toEqual(['visible', 'recovery', 'extra']);
+  expect(noticeTimeoutMs(recovery, { hoveredId: null, releasedId: recovery.id })).toBe(NOTICE_MS.held);
+});

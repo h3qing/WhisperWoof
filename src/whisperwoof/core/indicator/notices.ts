@@ -86,6 +86,8 @@ export function holdAfterPointer(hold: NoticeHold, noticeId: string, held: boole
  * was on gets its full time: the pointer never entered it.
  */
 export function noticeTimeoutMs(notice: IndicatorNotice, hold: NoticeHold): number {
+  if (notice.tone === 'error' && notice.actions?.length && notice.durationMs === NOTICE_MS.held)
+    return NOTICE_MS.held;
   if (hold.hoveredId === notice.id) return NOTICE_MS.held;
   return hold.releasedId === notice.id ? NOTICE_AFTER_HOVER_MS : noticeDurationMs(notice);
 }
@@ -104,7 +106,9 @@ export function enqueueNotice(queue: IndicatorNotice[], notice: IndicatorNotice)
   if (next.length <= NOTICE_QUEUE_MAX) return next;
   const waiting = next.slice(1);
   const briefAt = waiting.findIndex(isBrief);
-  const dropAt = (briefAt === -1 ? 0 : briefAt) + 1;
+  // Prefer keeping a failed dictation with its only in-memory recovery action.
+  const ordinary = waiting.findIndex((item) => item.tone !== 'error' || !item.actions?.length);
+  const dropAt = (briefAt === -1 ? Math.max(0, ordinary) : briefAt) + 1;
   return next.filter((_, i) => i !== dropAt);
 }
 

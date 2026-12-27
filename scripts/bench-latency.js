@@ -1,247 +1,205 @@
 #!/usr/bin/env node
 /**
- * bench-latency.js — Startup latency eval for WhisperWoof.
+ * npm run bench:latency -- [--last N | --all] [--json] [--db PATH]
  *
- * Reads bf_entries from the local SQLite database, extracts
- * metadata.timings, and produces a report focused on the
- * "hit button → ready to receive talking" (startupMs) metric.
- *
- * Usage:
- *   npx electron --no-sandbox scripts/bench-latency.js   # via Electron's Node
- *   ELECTRON_RUN_AS_NODE=1 npx electron scripts/bench-latency.js
- *   npm run bench:latency                                 # package.json shortcut
- *
- * Flags:
- *   --all        all captures with timings (default: last 100)
- *   --last N     last N captures
- *   --json       machine-readable output
+ * Read-only summary of retained dictations (default: latest 100). A successful
+ * paste means the paste command finished, not that the target app drew a glyph.
+ * Older builds recorded pasteEnd even on failure, so those timings cannot serve
+ * as a baseline. No text, identifiers or individual timestamps are reported.
  */
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
 
-const path = require("path");
-const os = require("os");
-
-// Resolve the database path. Electron sets the userData directory based on
-// the productName + environment suffix. Try the known locations in order.
-const fs = require("fs");
+const BUDGET_MS = 500; // Kept in sync with latency/types.ts by the bench tests.
+const COLD_THRESHOLD_MS = 200;
 
 function getDbPath() {
-  const platform = os.platform();
-  // Candidate app names: dev build appends "-development"
-  const appNames = ["WhisperWoof-development", "WhisperWoof", "whisperwoof"];
-  const dbNames = ["transcriptions-dev.db", "transcriptions.db"];
-
-  function baseDirs(appName) {
-    if (platform === "darwin") return [path.join(os.homedir(), "Library", "Application Support", appName)];
-    if (platform === "win32") return [path.join(process.env.APPDATA || "", appName)];
-    return [path.join(os.homedir(), ".config", appName)];
-  }
-
-  for (const appName of appNames) {
-    for (const dir of baseDirs(appName)) {
-      for (const dbName of dbNames) {
-        const candidate = path.join(dir, dbName);
-        if (fs.existsSync(candidate)) return candidate;
-      }
+  const home = os.homedir();
+  const root =
+    process.platform === "darwin"
+      ? path.join(home, "Library", "Application Support")
+      : process.platform === "win32"
+        ? process.env.APPDATA
+        : process.env.XDG_CONFIG_HOME || path.join(home, ".config");
+  if (!root) return null;
+  // Preserve the development-first order. --db selects a specific profile.
+  for (const name of ["WhisperWoof-development", "WhisperWoof", "whisperwoof"]) {
+    for (const file of ["transcriptions-dev.db", "transcriptions.db"]) {
+      const candidate = path.join(root, name, file);
+      if (fs.existsSync(candidate)) return candidate;
     }
   }
-
-  // Fallback: let the caller handle the error
-  const fallback = path.join(os.homedir(), "Library", "Application Support", "WhisperWoof-development", "transcriptions-dev.db");
-  return fallback;
-}
-
-// ---------------------------------------------------------------------------
-// Stats helpers
-// ---------------------------------------------------------------------------
-
-function percentile(sorted, p) {
-  if (sorted.length === 0) return null;
-  const idx = Math.ceil((p / 100) * sorted.length) - 1;
-  return sorted[Math.max(0, idx)];
+  return null;
 }
 
 function stats(values) {
-  if (values.length === 0) {
-    return { count: 0, min: null, max: null, mean: null, p50: null, p90: null, p95: null, p99: null };
-  }
-  const sorted = [...values].sort((a, b) => a - b);
-  const sum = sorted.reduce((a, b) => a + b, 0);
+  const sorted = values.sort((a, b) => a - b);
+  const count = sorted.length;
+  const percentile = (p) => sorted[Math.ceil((p / 100) * count) - 1] ?? null;
   return {
-    count: sorted.length,
-    min: sorted[0],
-    max: sorted[sorted.length - 1],
-    mean: Math.round(sum / sorted.length),
-    p50: percentile(sorted, 50),
-    p90: percentile(sorted, 90),
-    p95: percentile(sorted, 95),
-    p99: percentile(sorted, 99),
+    count,
+    min: sorted[0] ?? null,
+    max: sorted[count - 1] ?? null,
+    mean: count ? Math.round(sorted.reduce((sum, x) => sum + x, 0) / count) : null,
+    p50: percentile(50),
+    p90: percentile(90),
+    p95: percentile(95),
+    p99: percentile(99),
   };
 }
 
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
+const valid = (value) => Number.isSafeInteger(value) && value >= 0;
 
-function main() {
-  const args = process.argv.slice(2);
-  const jsonOutput = args.includes("--json");
-  const allCaptures = args.includes("--all");
-  const lastIdx = args.indexOf("--last");
-  const limit = allCaptures ? 999999 : lastIdx >= 0 ? parseInt(args[lastIdx + 1], 10) || 100 : 100;
-
-  const dbPath = getDbPath();
-
-  let Database;
-  try {
-    Database = require("better-sqlite3-multiple-ciphers");
-  } catch {
-    console.error(
-      "better-sqlite3-multiple-ciphers not found. Run from the project root:\n  node scripts/bench-latency.js"
-    );
-    process.exit(1);
-  }
-
-  let db;
-  try {
-    db = new Database(dbPath, { readonly: true });
-  } catch (err) {
-    console.error(`Cannot open database at ${dbPath}\n  ${err.message}`);
-    process.exit(1);
-  }
-
+function summarize(db, limit = 100) {
+  // Apply the window to dictations, before filtering outcomes. Clipboard activity
+  // and typed commands must not displace dictations or distort failure counts.
   const rows = db
     .prepare(
-      `SELECT id, created_at, metadata FROM bf_entries
-       WHERE metadata IS NOT NULL AND metadata != '{}'
-       ORDER BY created_at DESC
-       LIMIT ?`
+      `
+    SELECT CASE WHEN json_valid(metadata)
+      THEN json_extract(metadata, '$.delivery', '$.timings') END AS sample
+    FROM bf_entries
+    WHERE source = 'voice' AND hotkey_used IS NOT 'Cmd+K'
+    ORDER BY created_at DESC, rowid DESC LIMIT ?
+  `
     )
-    .all(limit);
+    .iterate(limit);
 
-  db.close();
-
-  // Parse timings from metadata JSON
-  const entries = [];
-  for (const row of rows) {
-    try {
-      const meta = JSON.parse(row.metadata);
-      if (meta?.timings) {
-        entries.push({ id: row.id, createdAt: row.created_at, ...meta.timings });
-      }
-    } catch {
-      // skip malformed JSON
-    }
-  }
-
-  if (entries.length === 0) {
-    console.log("No captures with timing data found.");
-    process.exit(0);
-  }
-
-  // Collect values for each metric
-  const startupVals = entries.map((e) => e.startupMs).filter((v) => v != null);
-  const micAcquireVals = entries.map((e) => e.micAcquireMs).filter((v) => v != null);
-  const perceivedVals = entries.map((e) => e.perceivedMs).filter((v) => v != null);
-  const sttVals = entries.map((e) => e.sttMs).filter((v) => v != null);
-  const polishVals = entries.map((e) => e.polishMs).filter((v) => v != null);
-  const pasteVals = entries.map((e) => e.pasteMs).filter((v) => v != null);
-  const totalVals = entries.map((e) => e.totalMs).filter((v) => v != null);
-
-  // Pipeline setup time = startupMs - micAcquireMs (AudioWorklet + MediaRecorder init)
-  const pipelineSetupVals = entries
-    .filter((e) => e.startupMs != null && e.micAcquireMs != null)
-    .map((e) => e.startupMs - e.micAcquireMs);
-
-  // Classify cold vs warm starts (heuristic: micAcquireMs > 200 is "cold")
-  const COLD_THRESHOLD_MS = 200;
-  const coldStarts = micAcquireVals.filter((v) => v >= COLD_THRESHOLD_MS);
-  const warmStarts = micAcquireVals.filter((v) => v < COLD_THRESHOLD_MS);
-
-  const report = {
-    totalCaptures: entries.length,
-    withStartupData: startupVals.length,
-    withMicAcquireData: micAcquireVals.length,
-    startup: stats(startupVals),
-    micAcquire: stats(micAcquireVals),
-    pipelineSetup: stats(pipelineSetupVals),
-    coldStarts: stats(coldStarts),
-    warmStarts: stats(warmStarts),
-    perceived: stats(perceivedVals),
-    stt: stats(sttVals),
-    polish: stats(polishVals),
-    paste: stats(pasteVals),
-    total: stats(totalVals),
+  let examined = 0;
+  const excluded = { legacy: 0, failed: 0, otherDelivery: 0, invalid: 0 };
+  const durations = {
+    perceived: [],
+    stt: [],
+    polish: [],
+    paste: [],
+    total: [],
+    startup: [],
+    micAcquire: [],
   };
-
-  if (jsonOutput) {
-    console.log(JSON.stringify(report, null, 2));
-    return;
-  }
-
-  // Human-readable output
-  console.log("\n╔══════════════════════════════════════════════════════════╗");
-  console.log("║        WhisperWoof Startup Latency Eval Report         ║");
-  console.log("╚══════════════════════════════════════════════════════════╝\n");
-
-  console.log(`  Captures analyzed: ${entries.length}`);
-  console.log(`  With startup data: ${startupVals.length}`);
-  console.log(`  With micAcquire data: ${micAcquireVals.length}`);
-  console.log(`  Cold starts (≥${COLD_THRESHOLD_MS}ms): ${coldStarts.length}`);
-  console.log(`  Warm starts (<${COLD_THRESHOLD_MS}ms): ${warmStarts.length}`);
-  console.log();
-
-  function printTable(label, s) {
-    if (s.count === 0) {
-      console.log(`  ${label}: no data`);
-      return;
+  const setup = [];
+  for (const { sample } of rows) {
+    examined++;
+    const [delivery, timings] = sample ? JSON.parse(sample) : [];
+    if (delivery === "failed") excluded.failed++;
+    else if (["copied", "saved", "transcribed"].includes(delivery)) excluded.otherDelivery++;
+    else if (delivery == null && timings) excluded.legacy++;
+    else if (delivery !== "pasted" || !valid(timings?.perceivedMs)) excluded.invalid++;
+    else {
+      for (const [stage, values] of Object.entries(durations)) {
+        const value = timings[stage + "Ms"];
+        if (valid(value)) values.push(value);
+      }
+      const { startupMs, micAcquireMs } = timings;
+      if (valid(startupMs) && valid(micAcquireMs) && startupMs >= micAcquireMs) {
+        setup.push(startupMs - micAcquireMs);
+      }
     }
-    console.log(
-      `  ${label.padEnd(22)} cnt=${String(s.count).padStart(4)}  ` +
-        `min=${String(s.min).padStart(5)}  p50=${String(s.p50).padStart(5)}  ` +
-        `p90=${String(s.p90).padStart(5)}  p95=${String(s.p95).padStart(5)}  ` +
-        `p99=${String(s.p99).padStart(5)}  max=${String(s.max).padStart(5)}ms`
-    );
   }
 
-  console.log("  ── Button → Ready (startupMs) ──────────────────────────");
-  printTable("startup (all)", report.startup);
-  printTable("getUserMedia (all)", report.micAcquire);
-  printTable("getUserMedia (cold)", report.coldStarts);
-  printTable("getUserMedia (warm)", report.warmStarts);
-  printTable("pipeline setup", report.pipelineSetup);
-  console.log();
-
-  console.log("  ── Full Pipeline ───────────────────────────────────────");
-  printTable("perceived (stop→paste)", report.perceived);
-  printTable("stt", report.stt);
-  printTable("polish", report.polish);
-  printTable("paste", report.paste);
-  printTable("total (e2e)", report.total);
-  console.log();
-
-  // Flag slow captures
-  const slowStartups = entries.filter((e) => e.startupMs != null && e.startupMs > 200);
-  if (slowStartups.length > 0) {
-    console.log(`  ⚠  ${slowStartups.length} captures with startup > 200ms:`);
-    for (const e of slowStartups.slice(0, 5)) {
-      console.log(
-        `     ${e.createdAt}  startup=${e.startupMs}ms  micAcquire=${e.micAcquireMs ?? "?"}ms`
-      );
-    }
-    if (slowStartups.length > 5) {
-      console.log(`     ... and ${slowStartups.length - 5} more`);
-    }
-    console.log();
-  }
-
-  // Budget check
-  const overBudget = entries.filter((e) => e.perceivedMs != null && e.perceivedMs > 500);
-  if (overBudget.length > 0) {
-    console.log(`  ⚠  ${overBudget.length} captures over 500ms perceived latency budget`);
-  } else if (perceivedVals.length > 0) {
-    console.log("  ✓  All captures within 500ms perceived latency budget");
-  }
-  console.log();
+  const totalCaptures = durations.perceived.length;
+  const overBudget = durations.perceived.filter((v) => v > BUDGET_MS).length;
+  return {
+    examined,
+    excluded,
+    totalCaptures,
+    budgetMs: BUDGET_MS,
+    overBudget,
+    overBudgetPct: totalCaptures ? Number(((100 * overBudget) / totalCaptures).toFixed(2)) : null,
+    ...Object.fromEntries(Object.entries(durations).map(([key, values]) => [key, stats(values)])),
+    withStartupData: durations.startup.length,
+    withMicAcquireData: durations.micAcquire.length,
+    pipelineSetup: stats(setup),
+    coldStarts: stats(durations.micAcquire.filter((v) => v >= COLD_THRESHOLD_MS)),
+    warmStarts: stats(durations.micAcquire.filter((v) => v < COLD_THRESHOLD_MS)),
+  };
 }
 
-main();
+function formatReport(report) {
+  const { examined, totalCaptures, excluded, budgetMs, overBudget, overBudgetPct } = report;
+  const lines = [
+    "WhisperWoof · Stop to paste command completion",
+    `${totalCaptures} measured pastes from ${examined} retained dictations`,
+    `Excluded: ${excluded.failed} failed, ${excluded.otherDelivery} other routes, ${excluded.legacy} legacy (unverified), ${excluded.invalid} invalid or missing`,
+  ];
+  if (!totalCaptures) {
+    lines.push("No confirmed paste timings available. Budget not evaluated.");
+    return lines.join("\n");
+  }
+  lines.push(`Above ${budgetMs} ms: ${overBudget}/${totalCaptures} (${overBudgetPct}%)`, "");
+  for (const [key, label] of Object.entries({
+    perceived: "Stop → paste",
+    stt: "Recognition",
+    polish: "Polish (when used)",
+    paste: "Paste dispatch",
+    total: "Full capture",
+    startup: "Button → ready",
+    micAcquire: "Mic acquisition",
+    coldStarts: "Mic ≥200 ms",
+    warmStarts: "Mic <200 ms",
+    pipelineSetup: "Pipeline setup",
+  })) {
+    const { count, p50, p95 } = report[key];
+    const metrics = count ? `n=${count}   p50=${p50} ms   p95=${p95} ms` : "no samples";
+    lines.push(label.padEnd(22) + metrics);
+  }
+  return lines.join("\n");
+}
+
+function readReport(file, limit) {
+  if (!file) throw new Error("No local history database found. Specify --db PATH.");
+  const vault = path.join(path.dirname(file), "vault");
+  const markers = ["vault.json", "vault.json.bak", "vault.next.json", "migration.json"];
+  if (markers.some((name) => fs.existsSync(path.join(vault, name)))) {
+    throw new Error("This tool does not open vault-protected profiles.");
+  }
+  const Database = require("better-sqlite3-multiple-ciphers");
+  let db;
+  try {
+    db = new Database(file, { readonly: true, fileMustExist: true });
+    db.pragma("temp_store = MEMORY");
+    return summarize(db, limit);
+  } catch {
+    throw new Error(
+      "Cannot read local history. Check the database and schema. Encrypted databases are unsupported."
+    );
+  } finally {
+    db?.close();
+  }
+}
+
+function main(args) {
+  let limit;
+  let file;
+  let json = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--json") json = true;
+    else if (arg === "--all" && limit === undefined) limit = -1;
+    else if (
+      arg === "--last" &&
+      limit === undefined &&
+      /^[1-9]\d*$/.test(args[i + 1]) &&
+      Number.isSafeInteger(Number(args[i + 1]))
+    ) {
+      limit = Number(args[++i]);
+    } else if (arg === "--db" && !file && args[i + 1] && !args[i + 1].startsWith("--")) {
+      file = path.resolve(args[++i]);
+    } else {
+      throw new Error("Usage: npm run bench:latency -- [--last N | --all] [--json] [--db PATH]");
+    }
+  }
+  const report = readReport(file ?? getDbPath(), limit);
+  console.log(json ? JSON.stringify(report, null, 2) : formatReport(report));
+}
+
+if (require.main === module) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { summarize, formatReport, readReport };

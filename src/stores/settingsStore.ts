@@ -566,6 +566,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   },
   setDataRetentionEnabled: (value: boolean) => {
     if (isBrowser) localStorage.setItem("dataRetentionEnabled", String(value));
+    if (isBrowser) window.electronAPI?.syncDataRetention?.(value);
     set({ dataRetentionEnabled: value });
     logger.info(
       value
@@ -736,6 +737,12 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (settings.cloudAgentMode !== undefined) s.setCloudAgentMode(settings.cloudAgentMode);
   },
 }));
+
+// The overlay may start before the control panel mounts useSettings. Send the
+// stored preference before any dictation can request a history write.
+if (isBrowser) {
+  window.electronAPI?.syncDataRetention?.(useSettingsStore.getState().dataRetentionEnabled, true);
+}
 
 // --- Selectors (derived state, not stored) ---
 
