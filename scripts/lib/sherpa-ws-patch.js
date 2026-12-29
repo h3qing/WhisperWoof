@@ -12,7 +12,9 @@
  *   - refuses handshakes that carry an Origin header (every browser sends
  *     one; the app's Node client never does),
  *   - checks the announced sample rate and size, and every later frame,
- *     against the buffer.
+ *     against the buffer,
+ *   - polls for work every 30 ms, not every --loop-interval-ms, while no
+ *     client is connected to the online server (it runs all day).
  *
  * Needs git, CMake and a C++ compiler. The build takes a few minutes and is
  * cached in the system temp folder. Set WHISPERWOOF_ALLOW_UNPATCHED_SHERPA=1

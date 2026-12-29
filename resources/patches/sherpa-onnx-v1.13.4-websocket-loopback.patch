@@ -60,10 +60,63 @@ index 685aa46..e5a9788 100644
  }
  
 diff --git a/sherpa-onnx/csrc/online-websocket-server-impl.cc b/sherpa-onnx/csrc/online-websocket-server-impl.cc
-index 53443cd..ba64e8e 100644
+index 53443cd..b53224e 100644
 --- a/sherpa-onnx/csrc/online-websocket-server-impl.cc
 +++ b/sherpa-onnx/csrc/online-websocket-server-impl.cc
-@@ -250,8 +250,14 @@ OnlineWebsocketServer::OnlineWebsocketServer(
+@@ -5,6 +5,7 @@
+ #include "sherpa-onnx/csrc/online-websocket-server-impl.h"
+ #include "sherpa-onnx/csrc/macros.h"
+ 
++#include <algorithm>
+ #include <iostream>
+ #include <memory>
+ #include <string>
+@@ -16,6 +17,9 @@
+ 
+ namespace sherpa_onnx {
+ 
++// WhisperWoof: how often the decoder loop runs while no client is connected.
++static constexpr int32_t kIdleLoopIntervalMs = 30;
++
+ void OnlineWebsocketDecoderConfig::Register(ParseOptions *po) {
+   recognizer_config.Register(po);
+ 
+@@ -65,6 +69,9 @@ std::shared_ptr<Connection> OnlineWebsocketDecoder::GetOrCreateConnection(
+     // create a new connection
+     std::shared_ptr<OnlineStream> s = recognizer_->CreateStream();
+     auto c = std::make_shared<Connection>(hdl, s);
++    // WhisperWoof: the first client ends the slow idle wait at once. Every
++    // use of timer_ after startup holds mutex_.
++    if (connections_.empty()) timer_.cancel();
+     connections_.insert({hdl, c});
+     return c;
+   }
+@@ -113,7 +120,8 @@ void OnlineWebsocketDecoder::Run() {
+ }
+ 
+ void OnlineWebsocketDecoder::ProcessConnections(const asio::error_code &ec) {
+-  if (ec) {
++  // WhisperWoof: GetOrCreateConnection() cancels the idle wait.
++  if (ec && ec != asio::error::operation_aborted) {
+     SHERPA_ONNX_LOG(FATAL) << "The decoder loop is aborted!";
+   }
+ 
+@@ -170,7 +178,13 @@ void OnlineWebsocketDecoder::ProcessConnections(const asio::error_code &ec) {
+   }
+ 
+   // Schedule another call
+-  timer_.expires_after(std::chrono::milliseconds(config_.loop_interval_ms));
++  // WhisperWoof: the app keeps this server running all day, so poll slowly
++  // while there is nothing to decode. mutex_ is still held here.
++  int32_t interval_ms =
++      connections_.empty()
++          ? std::max(config_.loop_interval_ms, kIdleLoopIntervalMs)
++          : config_.loop_interval_ms;
++  timer_.expires_after(std::chrono::milliseconds(interval_ms));
+ 
+   timer_.async_wait(
+       [this](const asio::error_code &ec) { ProcessConnections(ec); });
+@@ -250,8 +264,14 @@ OnlineWebsocketServer::OnlineWebsocketServer(
  }
  
  void OnlineWebsocketServer::Run(uint16_t port) {
