@@ -5,6 +5,13 @@ WhisperWoof is a fork of OpenWhispr — see below for inherited changes.
 
 ## [Unreleased]
 
+## [2.8.7] - 2026-12-28 - Your Mac sleeps again, and WhisperWoof rests when you do
+
+### Fixed
+- **Your Mac can go to sleep by itself again.** After a dictation with sound cues on, WhisperWoof kept the speaker open for as long as it ran, and macOS doesn't idle-sleep while something holds the speaker. It now lets go about half a second after each cue.
+- **WhisperWoof uses much less power while you're not using it.** The agent window is loaded hidden at launch, and its microphone icon pulsed the whole time, about 7% of a CPU core all day even if you never opened it. The icon now stays still while the agent waits.
+- **The live dictation server rests while nobody is dictating.** It checked for work every 2 ms around the clock; it now checks every 30 ms until a dictation connects, and every 2 ms during one.
+
 ## [2.8.6] - 2026-12-26 - Retry dictation and measure delivery
 
 ### Fixed
