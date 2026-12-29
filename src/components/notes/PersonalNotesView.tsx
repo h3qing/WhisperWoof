@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useSyncExternalStore, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Loader2 } from "lucide-react";
 import { Button } from "../ui/button";
@@ -19,19 +19,38 @@ import { FolderFilter } from "../../whisperwoof/ui/meetings/FolderFilter";
 import { groupByDay } from "../../whisperwoof/ui/meetings/meetings-list";
 import { useStartMeeting } from "../../whisperwoof/ui/meetings/useStartMeeting";
 import { cn } from "../lib/utils";
-import logger from "../../utils/logger";
+import {
+  bindNoteFlush,
+  createNoteDrafts,
+  type NotePatch,
+} from "../../whisperwoof/ui/notes/note-drafts";
 import { parseTranscriptSegments } from "../../utils/parseTranscriptSegments";
 import {
   useNotes,
   useActiveNoteId,
   useActiveFolderId,
   initializeNotes,
+  updateNoteInStore,
   setActiveNoteId,
   setActiveFolderId,
 } from "../../stores/noteStore";
 import { useMeetingRecording } from "./useMeetingRecording";
 import { useNotesOnboarding } from "../../hooks/useNotesOnboarding";
 import NotesOnboarding from "./NotesOnboarding";
+
+// A view change unmounts this component. Keep writes and failed drafts alive
+// across navigation, and bridge the gap before main broadcasts note-updated.
+const drafts = createNoteDrafts(async (id, patch) => {
+  const result = await window.electronAPI.updateNote(id, patch);
+  if (!result.success || result.note?.id !== id) return false;
+  updateNoteInStore(result.note);
+  return true;
+});
+
+// This survives leaving Notes so quitting from a different tab also waits.
+if (typeof window !== "undefined") {
+  window.electronAPI?.onFlushNoteDrafts?.(() => drafts.flushAll());
+}
 
 const FOLDER_INPUT_CLASS =
   "w-full h-6 bg-foreground/5 rounded px-2 text-xs text-foreground outline-none border border-primary/30 focus:border-primary/50";
@@ -59,18 +78,8 @@ export default function PersonalNotesView({
   const notes = useNotes();
   const activeNoteId = useActiveNoteId();
   const activeFolderId = useActiveFolderId();
-  const [isSaving, setIsSaving] = useState(false);
-  const [localTitle, setLocalTitle] = useState("");
-  const [localContent, setLocalContent] = useState("");
-  const [localEnhancedContent, setLocalEnhancedContent] = useState<string | null>(null);
   const [showActionManager, setShowActionManager] = useState(false);
-  const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const enhancedSaveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const activeNoteRef = useRef<number | null>(null);
-  const localContentRef = useRef(localContent);
-  localContentRef.current = localContent;
-  const localTitleRef = useRef(localTitle);
-  localTitleRef.current = localTitle;
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(activeNoteId));
   const { toast } = useToast();
   const isCloudMode = useSettingsStore(selectIsCloudReasoningMode);
   const effectiveModelId = useSettingsStore((s) => s.reasoningModel);
@@ -113,6 +122,11 @@ export default function PersonalNotesView({
   } = useFolderManagement();
 
   const activeNote = notes.find((n) => n.id === activeNoteId) ?? null;
+  const editorNote = activeNote ? { ...activeNote, ...draft?.patch } : null;
+  const localTitle = editorNote?.title ?? "";
+  const localContent = editorNote?.content ?? "";
+  const localEnhancedContent = editorNote?.enhanced_content;
+  const isSaving = !!draft && !draft.failed;
   // The recording's live transcript belongs to the note it records into, not
   // to whichever note is open (it stays in the provider after it stops).
   const isRecordingNote = recording?.noteId === activeNoteId;
@@ -123,80 +137,48 @@ export default function PersonalNotesView({
   // note that was open when it started.
   const startRecording = useCallback(async () => {
     await startRecordingInto({
-      noteId: activeNoteRef.current,
-      noteTitle: localTitleRef.current || null,
+      noteId: activeNoteId,
+      noteTitle: localTitle || null,
       isMeeting: false,
     });
-  }, [startRecordingInto]);
+  }, [activeNoteId, localTitle, startRecordingInto]);
 
   const stopRecording = useCallback(async () => {
     await stopTranscription();
   }, [stopTranscription]);
 
   useEffect(() => {
-    if (activeNote && activeNote.id !== activeNoteRef.current) {
-      activeNoteRef.current = activeNote.id;
-      setLocalTitle(activeNote.title);
-      setLocalContent(activeNote.content);
-      setLocalEnhancedContent(activeNote.enhanced_content ?? null);
-    }
-    if (!activeNote) {
-      activeNoteRef.current = null;
-    }
-  }, [activeNote]);
+    if (activeNoteId == null) return;
+    return bindNoteFlush(window, activeNoteId, drafts);
+  }, [activeNoteId]);
 
-  const debouncedSave = useCallback((noteId: number, title: string, content: string) => {
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    saveTimeoutRef.current = setTimeout(async () => {
-      setIsSaving(true);
-      try {
-        await window.electronAPI.updateNote(noteId, { title, content });
-      } catch (err) {
-        logger.warn("Failed to save note", { error: (err as Error).message }, "notes");
-      } finally {
-        setIsSaving(false);
-      }
-    }, 1000);
-  }, []);
+  const saveError = t("notes.editor.saveFailed", {
+    defaultValue: "Couldn't save this note. Retry before closing WhisperWoof.",
+  });
 
-  useEffect(() => {
-    return () => {
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-      if (enhancedSaveTimeoutRef.current) clearTimeout(enhancedSaveTimeoutRef.current);
-    };
-  }, []);
-
-  const handleTitleChange = useCallback(
-    (title: string) => {
-      setLocalTitle(title);
-      if (activeNoteId) debouncedSave(activeNoteId, title, localContent);
+  const editNote = useCallback(
+    (patch: NotePatch) => {
+      if (activeNoteId == null) return;
+      drafts.edit(activeNoteId, patch, () => {
+        toast({
+          title: saveError,
+          variant: "destructive",
+          action: (
+            <Button size="sm" variant="outline" onClick={() => void drafts.flush(activeNoteId)}>
+              {t("notes.upload.retry")}
+            </Button>
+          ),
+        });
+      });
     },
-    [activeNoteId, localContent, debouncedSave]
+    [activeNoteId, saveError, toast, t]
   );
 
-  const handleContentChange = useCallback(
-    (content: string) => {
-      setLocalContent(content);
-      if (activeNoteId) debouncedSave(activeNoteId, localTitle, content);
-    },
-    [activeNoteId, localTitle, debouncedSave]
-  );
-
+  const handleTitleChange = useCallback((title: string) => editNote({ title }), [editNote]);
+  const handleContentChange = useCallback((content: string) => editNote({ content }), [editNote]);
   const handleEnhancedContentChange = useCallback(
-    (content: string) => {
-      setLocalEnhancedContent(content);
-      if (!activeNoteId) return;
-      if (enhancedSaveTimeoutRef.current) clearTimeout(enhancedSaveTimeoutRef.current);
-      enhancedSaveTimeoutRef.current = setTimeout(async () => {
-        setIsSaving(true);
-        try {
-          await window.electronAPI.updateNote(activeNoteId, { enhanced_content: content });
-        } finally {
-          setIsSaving(false);
-        }
-      }, 1000);
-    },
-    [activeNoteId]
+    (content: string) => editNote({ enhanced_content: content }),
+    [editNote]
   );
 
   const handleNewNote = useCallback(async () => {
@@ -213,7 +195,7 @@ export default function PersonalNotesView({
       setActiveNoteId(result.note.id);
       loadFolders();
     }
-  }, [activeFolderId, loadFolders]);
+  }, [activeFolderId, loadFolders, t]);
 
   const handleNotesAdded = useCallback(async () => {
     if (activeFolderId) {
@@ -224,7 +206,9 @@ export default function PersonalNotesView({
 
   const handleDelete = useCallback(
     async (id: number) => {
-      await window.electronAPI.deleteNote(id);
+      const result = await window.electronAPI.deleteNote(id);
+      if (!result.success) return;
+      drafts.discard(id);
       if (activeNoteId === id) {
         const remaining = notes.filter((n) => n.id !== id);
         setActiveNoteId(remaining.length > 0 ? remaining[0].id : null);
@@ -275,27 +259,17 @@ export default function PersonalNotesView({
   );
 
   const handleApplyEnhancement = useCallback(
-    async (enhancedContent: string, prompt: string, title?: string) => {
-      if (!activeNoteId) return;
-      setLocalEnhancedContent(enhancedContent);
-      const hash = makeContentHash(localContentRef.current);
-      const updates: Record<string, string> = {
+    (enhancedContent: string, prompt: string, title?: string) => {
+      if (activeNoteId == null) return;
+      editNote({
         enhanced_content: enhancedContent,
         enhancement_prompt: prompt,
-        enhanced_at_content_hash: hash,
-      };
-      if (title) {
-        updates.title = title;
-        setLocalTitle(title);
-      }
-      setIsSaving(true);
-      try {
-        await window.electronAPI.updateNote(activeNoteId, updates);
-      } finally {
-        setIsSaving(false);
-      }
+        enhanced_at_content_hash: makeContentHash(localContent),
+        ...(title ? { title } : {}),
+      });
+      void drafts.flush(activeNoteId);
     },
-    [activeNoteId]
+    [activeNoteId, editNote, localContent]
   );
 
   const {
@@ -326,15 +300,14 @@ export default function PersonalNotesView({
     return () => cancelAction();
   }, [activeNoteId, cancelAction]);
 
-  const isEnhancementStale = useMemo(() => {
-    if (!activeNote?.enhanced_content || !activeNote?.enhanced_at_content_hash) return false;
-    const currentHash = makeContentHash(localContent);
-    return currentHash !== activeNote.enhanced_at_content_hash;
-  }, [activeNote?.enhanced_content, activeNote?.enhanced_at_content_hash, localContent]);
+  const isEnhancementStale =
+    !!localEnhancedContent &&
+    !!editorNote?.enhanced_at_content_hash &&
+    makeContentHash(localContent) !== editorNote.enhanced_at_content_hash;
 
   const handleExportNote = useCallback(
     async (format: "md" | "txt") => {
-      if (!activeNoteId) return;
+      if (!activeNoteId || !(await drafts.flush(activeNoteId))) return;
       await window.electronAPI.exportNote(activeNoteId, format);
     },
     [activeNoteId]
@@ -362,10 +335,6 @@ export default function PersonalNotesView({
     startRecordingInto,
     onMeetingRecordingRequestHandled,
   ]);
-
-  const editorNote = activeNote
-    ? { ...activeNote, title: localTitle, content: localContent }
-    : null;
 
   if (!isOnboardingComplete) {
     return <NotesOnboarding onComplete={completeOnboarding} />;
@@ -564,6 +533,14 @@ export default function PersonalNotesView({
       >
         {editorNote ? (
           <>
+            {draft?.failed && (
+              <div role="alert" className="flex items-center gap-2 px-5 pt-2 text-xs text-destructive">
+                {saveError}
+                <Button size="sm" variant="outline" onClick={() => void drafts.flush(editorNote.id)}>
+                  {t("notes.upload.retry")}
+                </Button>
+              </div>
+            )}
             <NoteEditor
               note={editorNote}
               onTitleChange={handleTitleChange}

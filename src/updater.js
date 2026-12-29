@@ -362,6 +362,13 @@ class UpdateManager {
 
       const { app, BrowserWindow } = require("electron");
 
+      // Electron closes the windows before its real before-quit event.
+      const { flushNoteDrafts } = require("./helpers/noteDraftQuit");
+      if (!(await flushNoteDrafts(this.windowManager?.controlPanelWindow, require("electron").ipcMain))) {
+        this.isInstalling = false;
+        return { success: false, message: require("./helpers/i18nMain").i18nMain.t("notes.editor.saveFailed") };
+      }
+
       // Set windowManager.isQuitting before removing close listeners
       app.emit("before-quit");
       app.removeAllListeners("window-all-closed");

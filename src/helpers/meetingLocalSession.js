@@ -25,7 +25,7 @@ function createMeetingServer() {
   });
 }
 
-/** What a meeting note stores as its transcript: the renderer's format (transcriptForNote). */
+/** What a meeting note stores as its transcript: the same format for cloud and local. */
 function transcriptJson(lines) {
   return JSON.stringify(lines.map(({ text, source, timestamp }) => ({ text, source, timestamp })));
 }
@@ -180,6 +180,7 @@ class MeetingLocalSession {
 
 module.exports = {
   MeetingLocalSession,
+  transcriptJson,
   createMeetingServer,
   LOCAL_MEETING_MODEL,
   LOCAL_MEETING_SAMPLE_RATE,

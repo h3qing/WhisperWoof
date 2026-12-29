@@ -1,13 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "../ui/Toast";
 import { meetingIssueMessageKey } from "../../whisperwoof/ui/notes/meeting-issue";
 import { useMeetingTranscription } from "../../hooks/useMeetingTranscription";
 import { MeetingRecordingPill } from "../../whisperwoof/ui/indicator/MeetingRecordingPill";
-import {
-  transcriptForNote,
-  type ActiveRecording,
-} from "../../whisperwoof/ui/notes/meeting-recording";
+import type { ActiveRecording } from "../../whisperwoof/ui/notes/meeting-recording";
 import { MeetingRecordingContext, useMeetingRecording } from "./useMeetingRecording";
 
 // Meeting and note recordings belong to the control panel, not the Notes view:
@@ -16,8 +13,7 @@ import { MeetingRecordingContext, useMeetingRecording } from "./useMeetingRecord
 
 export function MeetingTranscriptionProvider({ children }: { children: React.ReactNode }) {
   const transcription = useMeetingTranscription();
-  const { isRecording, transcript, segments, savesToNote, startTranscription, issue } =
-    transcription;
+  const { isRecording, startTranscription, issue } = transcription;
   const { t } = useTranslation();
   const { toast } = useToast();
   const [recording, setRecording] = useState<ActiveRecording | null>(null);
@@ -44,33 +40,25 @@ export function MeetingTranscriptionProvider({ children }: { children: React.Rea
   // no explanation.
   useEffect(() => {
     if (!issue) return;
+    const stopFailed = issue.kind === "stopFailed";
     toast({
       title: t(
-        issue.fatal ? "notes.recordingIssues.titleFailed" : "notes.recordingIssues.titlePartial"
+        stopFailed
+          ? "notes.upload.transcriptionFailed"
+          : issue.fatal
+            ? "notes.recordingIssues.titleFailed"
+            : "notes.recordingIssues.titlePartial"
       ),
       description: t(`notes.recordingIssues.${meetingIssueMessageKey(issue)}`, {
         detail: issue.detail,
       }),
-      variant: issue.fatal ? "destructive" : "default",
+      variant: issue.fatal || stopFailed ? "destructive" : "default",
       duration: 12000,
     });
   }, [issue, toast, t]);
 
-  // Save the transcript to its note as the recording stops. `recording` stays
-  // set afterwards; it only counts while isRecording, and the next start replaces it.
-  // A recording transcribed on this Mac saves itself (the main process finishes
-  // its last clip first), so it isn't written from here.
-  const wasRecordingRef = useRef(false);
-  useEffect(() => {
-    if (wasRecordingRef.current && !isRecording && !savesToNote) {
-      const text = transcriptForNote(segments, transcript);
-      if (recording?.noteId && text) {
-        window.electronAPI.updateNote(recording.noteId, { transcript: text });
-      }
-    }
-    wasRecordingRef.current = isRecording;
-  }, [isRecording, transcript, segments, recording, savesToNote]);
-
+  // Only main writes the transcript. A renderer snapshot taken as the mic
+  // stops would overwrite the final lines committed during disconnect.
   const value = { ...transcription, recording, startRecording };
   return (
     <MeetingRecordingContext.Provider value={value}>{children}</MeetingRecordingContext.Provider>

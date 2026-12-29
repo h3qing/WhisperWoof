@@ -612,23 +612,18 @@ class ClipboardManager {
     try {
       const shouldRestore = this._shouldRestoreClipboard(options);
       const originalClipboard = shouldRestore ? clipboard.readText() : null;
-      if (shouldRestore) {
-        this.safeLog(
-          "💾 Saved original clipboard content:",
-          originalClipboard.substring(0, 50) + "..."
-        );
-      }
-
       if (platform === "linux" && this._isWayland()) {
         this._writeClipboardWayland(text, webContents);
       } else {
         clipboard.writeText(text);
       }
-      this.safeLog("📋 Text copied to clipboard:", text.substring(0, 50) + "...");
+      this.safeLog("Text copied to clipboard", { textLength: text.length });
 
       if (platform === "darwin") {
         method = this.resolveFastPasteBinary() ? "cgevent" : "applescript";
         this.safeLog("🔍 Checking accessibility permissions for paste operation...");
+        // A user can grant permission and click Retry inside the denial cache TTL.
+        if (options.retry) this.accessibilityCache.expiresAt = 0;
         const hasPermissions = await this.checkAccessibilityPermissions();
 
         if (!hasPermissions) {
@@ -677,10 +672,17 @@ class ClipboardManager {
     }
   }
 
+  _macPasteDelay(useFastPaste, options) {
+    // After a window switch or on retry keep the full focus-settling delay.
+    if (options.restoringFocus || options.retry) return PASTE_DELAYS.darwin;
+    if (useFastPaste && (options.dictation || options.fromStreaming)) return 15;
+    return options.fromStreaming ? 50 : PASTE_DELAYS.darwin;
+  }
+
   async pasteMacOS(originalClipboard, options = {}) {
     const fastPasteBinary = this.resolveFastPasteBinary();
     const useFastPaste = !!fastPasteBinary;
-    const pasteDelay = options.fromStreaming ? (useFastPaste ? 15 : 50) : PASTE_DELAYS.darwin;
+    const pasteDelay = this._macPasteDelay(useFastPaste, options);
 
     return new Promise((resolve, reject) => {
       setTimeout(() => {

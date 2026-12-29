@@ -22,7 +22,23 @@ const registerListener = (channel, handlerFactory) => {
   };
 };
 
+// A window that never opened the lazy Notes view has no drafts to flush.
+let flushNoteDrafts = null;
+ipcRenderer.on("flush-note-drafts", async (_event, request) => {
+  let saved = false;
+  try {
+    saved = !flushNoteDrafts || (await flushNoteDrafts()) === true;
+  } catch {
+    // Tell main to keep the window open if a renderer callback fails.
+  } finally {
+    ipcRenderer.send("note-drafts-flushed", request, saved);
+  }
+});
+
 contextBridge.exposeInMainWorld("electronAPI", {
+  onFlushNoteDrafts: (callback) => {
+    flushNoteDrafts = callback;
+  },
   pasteText: (text, options) => ipcRenderer.invoke("paste-text", text, options),
   hideWindow: () => ipcRenderer.invoke("hide-window"),
   showDictationPanel: () => ipcRenderer.invoke("show-dictation-panel"),
@@ -30,7 +46,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onStartDictation: registerListener("start-dictation", (callback) => () => callback()),
   onStopDictation: registerListener(
     "stop-dictation",
-    (callback) => (_event, hotkeyUsed) => callback(hotkeyUsed)
+    (callback) => (_event, hotkeyUsed, sentAt) => callback(hotkeyUsed, sentAt)
   ),
   onDictationRoute: registerListener(
     "dictation-route",
@@ -41,6 +57,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "whisperwoof-entry-saved",
     (callback) => (_event, info) => callback(info)
   ),
+
+  syncDataRetention: (enabled, initial = false) =>
+    ipcRenderer.send("data-retention-changed", enabled, initial),
 
   // Database functions
   saveTranscription: (text, rawText, options) =>

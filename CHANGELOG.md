@@ -9,6 +9,30 @@ WhisperWoof is a fork of OpenWhispr — see below for inherited changes.
 - **Your Mac can go to sleep by itself again.** After a dictation with sound cues on, WhisperWoof kept the speaker open for as long as it ran, and macOS doesn't idle-sleep while something holds the speaker. It now lets go about half a second after each cue.
 - **WhisperWoof uses much less power while you're not using it.** The agent window is loaded hidden at launch, and its microphone icon pulsed the whole time, about 7% of a CPU core all day even if you never opened it. The icon now stays still while the agent waits.
 
+## [2.8.6] - 2026-12-26 - Retry dictation and measure delivery
+
+### Fixed
+- Dictation waits for the paste, copy or note operation before announcing success. If paste fails, click Retry to paste at the current cursor or Copy to keep the text. Neither action repeats transcription or adds another history entry.
+- On macOS, native dictation pastes can use the shorter streaming delay when the target keeps focus. Retry rechecks Accessibility permission immediately.
+- Latency measurements separate recognition, optional cleanup and delivery. The benchmark reports median and p95 for confirmed paste commands and counts how many exceed 500 ms. It excludes failed attempts, other destinations and legacy timings.
+
+### Recording and privacy
+- Turning off Data Retention now keeps new dictations out of both histories, search and the locked inbox. You can still paste, copy or save a note on purpose.
+- Cancelled dictations no longer paste late results into your next recording.
+- Cloud meetings save the final words to the original note. If saving fails, the app keeps the audio for recovery.
+- Switching notes flushes pending edits. Quitting waits for saves and asks before discarding unconfirmed edits.
+
+### Release checks
+- Publishing requires tests, type checking and a renderer build on the same revision. The macOS ZIP is unpacked and checked for signature, version, assets, local engines and database access before upload.
+
+## [2.8.5] - 2026-12-26 - Reliable dictation and note saves
+
+### Fixed
+- Turning off Data Retention keeps new dictations out of both histories, search and the locked inbox. You can still paste, copy or deliberately save a note.
+- Cancelling a dictation discards its result, including cloud streaming results. Starting another recording immediately keeps its audio and text together.
+- Cloud meetings save the final words to the original note before releasing the audio buffer. A failed save keeps the audio available for recovery.
+- Switching notes or leaving the editor flushes pending edits. Failed drafts can be retried. Quitting waits for pending saves and asks before discarding unconfirmed edits.
+
 ## [2.8.4] - 2026-12-03 - Recording keeps going when macOS blocks system audio
 
 ### Fixed

@@ -59,6 +59,30 @@ describe("OpenAIRealtimeStreaming.disconnect", () => {
     expect(stream.onSessionEnd).not.toHaveBeenCalled();
   });
 
+  it("waits for an earlier server-committed turn when the final buffer is empty", async () => {
+    const { stream, socket } = await sessionWithText("one");
+    socket.serverSends({ type: "input_audio_buffer.committed", item_id: "two" });
+    const send = socket.send.bind(socket);
+    socket.send = (data) => {
+      if (JSON.parse(data).type !== "input_audio_buffer.commit") return send(data);
+      socket.serverSends({
+        type: "error",
+        error: { code: "input_audio_buffer_commit_empty", message: "Nothing left to commit" },
+      });
+    };
+    const result = stream.disconnect();
+    expect(stream.disconnect()).toBe(result);
+    await flush();
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+    socket.serverSends({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "two",
+      item_id: "two",
+    });
+    await expect(result).resolves.toEqual({ text: "one two" });
+    expect(stream.commitFailed).toBe(false);
+  });
+
   it("still includes the committed last words when the server answers", async () => {
     const { stream, socket } = await sessionWithText("first part");
 

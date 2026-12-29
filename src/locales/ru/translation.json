@@ -335,6 +335,14 @@
   },
   "hooks": {
     "audioRecording": {
+      "pasteFailed": "Не удалось вставить текст",
+      "copyFailed": "Не удалось скопировать",
+      "saveFailed": "Не удалось сохранить заметку",
+      "retry": "Повторить",
+      "copy": "Копировать",
+      "copied": "Скопировано",
+      "pasted": "Вставлено",
+      "autoPasteDisabled": "Готово (автовставка отключена)",
       "errorTitles": {
         "sessionExpired": "Сессия истекла",
         "offline": "Нет подключения к интернету",
@@ -1565,6 +1573,8 @@
       "daysAgo": "{{count}} дн. назад"
     },
     "editor": {
+      "saveFailed": "Не удалось сохранить заметку. Повторите попытку перед выходом из WhisperWoof.",
+      "quitWithoutSaving": "Выйти без сохранения",
       "untitled": "Без названия",
       "noteTitle": "Название заметки",
       "stop": "Стоп",

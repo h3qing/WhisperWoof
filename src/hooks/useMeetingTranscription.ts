@@ -12,7 +12,7 @@ export interface TranscriptSegment {
   timestamp?: number;
 }
 
-/** The note a meeting transcribed on this Mac saves itself into. */
+/** The note a recording saves into. */
 type RecordingTarget = { noteId?: number | null };
 
 interface UseMeetingTranscriptionReturn {
@@ -25,8 +25,6 @@ interface UseMeetingTranscriptionReturn {
   error: string | null;
   /** Why the last start failed, or started with only one audio source. Null when it went fine. */
   issue: MeetingIssue | null;
-  /** The recording is transcribed on this Mac, and the main process saves it to its note. */
-  savesToNote: boolean;
   prepareTranscription: () => Promise<void>;
   startTranscription: (target?: RecordingTarget) => Promise<void>;
   stopTranscription: () => Promise<void>;
@@ -263,7 +261,6 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
   const [systemPartial, setSystemPartial] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [issue, setIssue] = useState<MeetingIssue | null>(null);
-  const [savesToNote, setSavesToNote] = useState(false);
 
   const micContextRef = useRef<AudioContext | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -308,16 +305,16 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
     // Signal stop immediately so in-flight startTranscription can abort
     isRecordingRef.current = false;
     isStartingRef.current = false;
-    setIsRecording(false);
-
-    await cleanup();
-
     const run = recordingRunRef.current;
     try {
+      await cleanup();
+      if (run !== recordingRunRef.current) return;
+      setIsRecording(false);
       const result = await window.electronAPI?.meetingTranscriptionStop?.();
       if (run !== recordingRunRef.current) return;
-      // A local meeting transcribes its last clip as it stops: stop returns every line.
-      if (result?.success && result.segments) {
+      // Both engines finish their final clip during stop. Keep the returned
+      // lines visible even when the database write failed.
+      if (result?.segments) {
         setSegments(
           result.segments.map((s) => ({
             id: `seg-${++segmentCounter}`,
@@ -327,9 +324,8 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
           }))
         );
       }
-      if (result?.success && result.transcript) {
-        setTranscript(result.transcript);
-      } else if (result?.error) {
+      if (result?.transcript) setTranscript(result.transcript);
+      if (result?.error) {
         setError(result.error);
         setIssue({ kind: "stopFailed", detail: result.error, fatal: false });
       }
@@ -347,6 +343,8 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         );
       }
     } catch (err) {
+      if (run !== recordingRunRef.current) return;
+      setIsRecording(false);
       setError((err as Error).message);
       setIssue({ kind: "stopFailed", detail: (err as Error).message, fatal: false });
       logger.error(
@@ -411,7 +409,6 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
       setSystemPartial("");
       setError(null);
       setIssue(null);
-      setSavesToNote(false);
 
       // Set recording state immediately for instant UI feedback
       isRecordingRef.current = true;
@@ -481,7 +478,6 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
         }
 
         const systemAudioMode = startResult.systemAudioMode || "unsupported";
-        setSavesToNote(Boolean(startResult.local));
 
         const systemAudioError = startResult.systemAudioError;
         const mic = micFailure as { name: string; message: string } | null;
@@ -600,7 +596,8 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
             context: micContext,
             label: "Meeting mic",
             onChunk: (chunk) => {
-              if (!isRecordingRef.current) return;
+              // The worklet flushes its last partial chunk after stop was requested.
+              if (run !== recordingRunRef.current) return;
               if (socketReady) {
                 window.electronAPI?.meetingTranscriptionSend?.(chunk, "mic");
                 return;
@@ -716,7 +713,6 @@ export function useMeetingTranscription(): UseMeetingTranscriptionReturn {
     systemPartial,
     error,
     issue,
-    savesToNote,
     prepareTranscription,
     startTranscription,
     stopTranscription,
