@@ -1067,18 +1067,6 @@ body:has(.agent-overlay-window) #root {
   }
 }
 
-@keyframes agent-mic-pulse {
-  0%,
-  100% {
-    opacity: 0.5;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.05);
-  }
-}
-
 /* Mando spritesheet: MandoSprite sets --mando-sheet-w to minus the sheet width
    and steps() through it, so this one rule serves every action and size. */
 @keyframes mandoSprite {
