@@ -55,6 +55,7 @@ function buildServerArgs({
           `--num-threads=${threads}`,
           "--num-work-threads=2",
           // Default 10ms decode-loop tick adds idle time to faster-than-realtime decode.
+          // Only while a client is connected: our patch polls every 30ms otherwise.
           "--loop-interval-ms=2",
           `--end-tail-padding=${onlineEndTailPaddingS}`,
           // Nonzero --warm-up aborts startup for non-zipformer2 models; _warmUp()

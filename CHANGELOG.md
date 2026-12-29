@@ -5,6 +5,9 @@ WhisperWoof is a fork of OpenWhispr — see below for inherited changes.
 
 ## [Unreleased]
 
+### Fixed
+- The live dictation server no longer keeps the processor busy while nobody is dictating. It checked for work every 2 ms around the clock; it now checks every 30 ms until a dictation connects, and every 2 ms during one.
+
 ## [2.8.6] - 2026-12-26 - Retry dictation and measure delivery
 
 ### Fixed
