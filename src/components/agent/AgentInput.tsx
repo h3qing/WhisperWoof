@@ -83,12 +83,9 @@ export function AgentInput({ agentState, partialTranscript }: AgentInputProps) {
       {agentState === "idle" && (
         <div className="flex items-center justify-between w-full">
           <div className="flex items-center gap-2">
-            <div
-              className="text-muted-foreground/50"
-              style={{ animation: "agent-mic-pulse 2.5s ease-in-out infinite" }}
-            >
-              <Mic size={14} />
-            </div>
+            {/* Still on purpose: this window is loaded hidden at launch, and Chromium
+                counts it as visible until it's first shown, so a loop here never stops. */}
+            <Mic size={14} className="text-muted-foreground/50" />
             <span className="text-[11px] text-muted-foreground/50 select-none">
               {t("agentMode.input.holdToSpeak")}
             </span>

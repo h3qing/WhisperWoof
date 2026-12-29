@@ -8,6 +8,13 @@ WhisperWoof is a fork of OpenWhispr — see below for inherited changes.
 ### Changed
 - **Smart Cleanup now recommends Gemma 4 E4B instead of Qwen3.5 2B.** On real Chinese–English dictations, Qwen3.5 2B sometimes translated English words into Chinese, sometimes changing the meaning, even though the cleanup prompt forbids it. Gemma 4 E4B never did, and it stayed closer to what was said. It's about as quick (about 0.4 s per dictation on Apple Silicon) and uses about the same memory while running, but it's a bigger one-time download: 4.6 GB instead of 1.3 GB. New setups download Gemma, and it's the model marked "Recommended" in Settings. If you already use Qwen3.5 2B, nothing changes until you pick Gemma 4 E4B yourself. Measurements: `eval/real-dictation/RESULTS.md`.
 
+## [2.8.7] - 2026-12-28 - Your Mac sleeps again, and WhisperWoof rests when you do
+
+### Fixed
+- **Your Mac can go to sleep by itself again.** After a dictation with sound cues on, WhisperWoof kept the speaker open for as long as it ran, and macOS doesn't idle-sleep while something holds the speaker. It now lets go about half a second after each cue.
+- **WhisperWoof uses much less power while you're not using it.** The agent window is loaded hidden at launch, and its microphone icon pulsed the whole time, about 7% of a CPU core all day even if you never opened it. The icon now stays still while the agent waits.
+- **The live dictation server rests while nobody is dictating.** It checked for work every 2 ms around the clock; it now checks every 30 ms until a dictation connects, and every 2 ms during one.
+
 ## [2.8.6] - 2026-12-26 - Retry dictation and measure delivery
 
 ### Fixed
